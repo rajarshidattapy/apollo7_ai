@@ -3,7 +3,5 @@ uvicorn[standard]==0.34.0
 pydantic==2.10.4
 pydantic-settings==2.7.0
 python-dotenv==1.0.1
-
-# Add your GenAI SDK dependencies here, e.g.:
-# openai==1.58.1
-# anthropic==0.42.0
+httpx==0.28.1  # audio/ pipeline: OpenAI + ElevenLabs REST calls
+python-multipart==0.0.29  # audio/ pipeline: voice-sample upload for IVC cloning
