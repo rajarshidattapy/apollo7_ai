@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { MarketingAuth } from "@/components/shell/MarketingAuth";
 
 export default function MarketingLayout({
   children,
@@ -14,12 +15,7 @@ export default function MarketingLayout({
         >
           Orpheus
         </Link>
-        <Link
-          href="/projects"
-          className="font-mono text-[11px] uppercase tracking-[0.16em] text-paper/70 transition hover:text-accent"
-        >
-          Enter studio →
-        </Link>
+        <MarketingAuth />
       </header>
       <main className="relative z-10 flex flex-1 flex-col">{children}</main>
     </div>

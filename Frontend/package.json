@@ -9,6 +9,7 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@clerk/nextjs": "^7.6.1",
     "@xyflow/react": "^12.11.2",
     "framer-motion": "^12.42.2",
     "next": "^15.1.0",
