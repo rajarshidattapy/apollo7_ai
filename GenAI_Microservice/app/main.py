@@ -13,13 +13,21 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:8000"],
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "http://localhost:8000",
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 app.include_router(generation.router)
+if settings.enable_legacy_scene_api:
+    from app.routers import scenes
+
+    app.include_router(scenes.router, deprecated=True)
 
 
 @app.get("/health", response_model=HealthResponse)

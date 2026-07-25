@@ -114,6 +114,9 @@ class VolumeStore:
     def read_json(self, path: Path) -> dict[str, Any]:
         return read_json(path)
 
+    def read_bytes(self, path: Path) -> bytes:
+        return path.read_bytes()
+
     def exists(self, path: Path) -> bool:
         return path.exists()
 
@@ -285,6 +288,9 @@ class DatabricksVolumeStore(VolumeStore):
         if not isinstance(data, dict):
             raise TypeError(f"Expected JSON object in {path}")
         return data
+
+    def read_bytes(self, path: Path) -> bytes:
+        return self._read_bytes(path)
 
     def exists(self, path: Path) -> bool:
         try:

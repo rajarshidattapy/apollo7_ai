@@ -36,6 +36,7 @@ class JobAccepted(BaseModel):
 class AssetLink(BaseModel):
     volume_uri: str
     files_api_url: str
+    service_api_url: str | None = None
     mime_type: Literal["image/png"] = "image/png"
     bytes: int
     sha256: str
