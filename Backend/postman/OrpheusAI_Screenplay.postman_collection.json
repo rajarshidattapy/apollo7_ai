@@ -1,0 +1,498 @@
+{
+  "info": {
+    "_postman_id": "orpheus-screenplay-flow",
+    "name": "OrpheusAI — Script to Screenplay",
+    "description": "Test the full Script → Analysis → Screenplay flow.\n\n**Before running:**\n1. Start Postgres + Redis: `docker compose up -d`\n2. Start backend: `python run.py`\n3. Add `OPENAI_API_KEY` to `.env` for real LLM output (optional — mock mode works without it)\n\n**Run order:** Execute folders top-to-bottom, or use **Collection Runner** on the whole collection.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8000" },
+    { "key": "user_id", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "project_id", "value": "" }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.add({ key: 'X-User-Id', value: pm.collectionVariables.get('user_id') });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "0 — Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Service is backend', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json.service).to.eql('backend');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 — Project Setup",
+      "item": [
+        {
+          "name": "Create Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('project_id', json.id);",
+                  "",
+                  "pm.test('Project ID saved', () => {",
+                  "    pm.expect(json.id).to.be.a('string');",
+                  "    pm.expect(json.status).to.eql('DRAFT');",
+                  "});",
+                  "",
+                  "console.log('project_id =', json.id);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"The Midnight Melody\",\n  \"source_language\": \"en\",\n  \"target_languages\": [\"en\"],\n  \"genre\": \"thriller\",\n  \"target_audience\": \"young adult\",\n  \"target_duration_seconds\": 180,\n  \"output_formats\": [\"audio\"],\n  \"creative_preferences\": {\n    \"tone\": [\"suspenseful\", \"emotional\"],\n    \"pacing\": \"moderate\",\n    \"narration_style\": \"dramatic\"\n  }\n}"
+            },
+            "url": "{{base_url}}/v1/projects"
+          }
+        },
+        {
+          "name": "Get Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Title matches', () => {",
+                  "    pm.expect(pm.response.json().title).to.eql('The Midnight Melody');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}"
+          }
+        },
+        {
+          "name": "Get Project Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 — Upload Script",
+      "item": [
+        {
+          "name": "Upload Script (Text)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('Source type is text', () => {",
+                  "    pm.expect(pm.response.json().source_type).to.eql('text');",
+                  "});",
+                  "pm.test('Normalized text present', () => {",
+                  "    pm.expect(pm.response.json().normalized_text).to.be.a('string').and.not.empty;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"FADE IN:\\n\\nINT. ABANDONED THEATER - NIGHT\\n\\nRain hammers the roof. MAYA (28), a violinist with tired eyes, steps onto the dusty stage. She lifts her bow. The first note echoes — wrong, distorted, like a memory breaking.\\n\\nMAYA\\n(whispering)\\nI thought I'd forgotten you.\\n\\nA shadow moves in the balcony. ARJUN (30) watches, frozen. He hasn't seen her in five years — not since the night the music stopped.\\n\\nARJUN\\nMaya... don't play it.\\n\\nShe doesn't stop. Each note pulls something from the walls — fragments of laughter, applause, then screaming. The theater remembers.\\n\\nMAYA\\n(voice cracking)\\nYou left me on this stage. Alone.\\n\\nARJUN\\nI left to save you!\\n\\nThe melody peaks. Lights flicker. Maya's bow trembles — the climax she's avoided for years.\\n\\nMAYA\\nThen save me now.\\n\\nSilence. Rain. Two breaths.\\n\\nFADE OUT.\"\n}"
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources"
+          }
+        },
+        {
+          "name": "Upload Script (File) — optional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 201 or skipped', () => {",
+                  "    pm.expect([201, 422]).to.include(pm.response.code);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": [],
+                  "description": "Select a .txt script file from your machine"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources/upload"
+          }
+        },
+        {
+          "name": "List Sources",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('At least one source', () => {",
+                  "    pm.expect(pm.response.json().length).to.be.at.least(1);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 — Script Analysis",
+      "item": [
+        {
+          "name": "Get Performance Tag Vocabulary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has emotional_states', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json.emotional_states).to.include('nervous');",
+                  "    pm.expect(json.reactions).to.include('gasps');",
+                  "    pm.expect(json.tone_cues).to.include('deadpan');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tags"
+          }
+        },
+        {
+          "name": "Analyze Script",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "const json = pm.response.json();",
+                  "",
+                  "pm.test('Has primary genre', () => {",
+                  "    pm.expect(json.analysis.primary_genre).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('Has dopamine curve', () => {",
+                  "    pm.expect(json.analysis.dopamine_curve).to.be.an('array').that.is.not.empty;",
+                  "});",
+                  "",
+                  "pm.test('Has climax dopamine score', () => {",
+                  "    pm.expect(json.analysis.climax_dopamine_score).to.be.within(0, 10);",
+                  "});",
+                  "",
+                  "pm.test('Has recommended performance tags', () => {",
+                  "    pm.expect(json.analysis.recommended_tags).to.be.an('object');",
+                  "});",
+                  "",
+                  "pm.test('Has tweakable parameters', () => {",
+                  "    pm.expect(json.parameters.enabled_emotional_states).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analyze"
+          }
+        },
+        {
+          "name": "Get Script Analysis",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Analysis persisted', () => {",
+                  "    pm.expect(pm.response.json().version).to.be.at.least(1);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analysis"
+          }
+        },
+        {
+          "name": "Update Screenplay Parameters",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Parameters updated', () => {",
+                  "    const params = pm.response.json().parameters;",
+                  "    pm.expect(params.genre_emphasis).to.eql('more thriller');",
+                  "    pm.expect(params.climax_dopamine_boost).to.eql(0.9);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"parameters\": {\n    \"genre_emphasis\": \"more thriller\",\n    \"emotional_intensity\": 0.85,\n    \"climax_dopamine_boost\": 0.9,\n    \"pacing\": \"moderate\",\n    \"enabled_emotional_states\": [\"nervous\", \"frustrated\", \"sorrowful\", \"calm\"],\n    \"enabled_reactions\": [\"sigh\", \"gasps\", \"whispers\"],\n    \"enabled_cognitive_beats\": [\"pauses\", \"hesitates\", \"stammers\"],\n    \"enabled_tone_cues\": [\"flatly\", \"deadpan\", \"whispers\"],\n    \"custom_instruction\": \"Emphasize the emotional climax at the end.\"\n  }\n}"
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/parameters"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 — Generate Screenplay",
+      "item": [
+        {
+          "name": "Generate Screenplay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 201 Created', () => pm.response.to.have.status(201));",
+                  "",
+                  "const json = pm.response.json();",
+                  "const sp = json.screenplay;",
+                  "",
+                  "pm.test('Has screenplay title', () => {",
+                  "    pm.expect(sp.title).to.be.a('string');",
+                  "});",
+                  "",
+                  "pm.test('Has scenes', () => {",
+                  "    pm.expect(sp.scenes).to.be.an('array').that.is.not.empty;",
+                  "});",
+                  "",
+                  "pm.test('Scenes have tagged dialogue or narration', () => {",
+                  "    const scene = sp.scenes[0];",
+                  "    const hasDialogue = scene.dialogue && scene.dialogue.length > 0;",
+                  "    const hasNarration = scene.narration && scene.narration.length > 0;",
+                  "    pm.expect(hasDialogue || hasNarration).to.be.true;",
+                  "});",
+                  "",
+                  "if (sp.scenes[0].dialogue && sp.scenes[0].dialogue.length > 0) {",
+                  "    pm.test('Dialogue has formatted_line with tags', () => {",
+                  "        const line = sp.scenes[0].dialogue[0];",
+                  "        pm.expect(line.formatted_line).to.be.a('string');",
+                  "    });",
+                  "}",
+                  "",
+                  "console.log('Screenplay version:', sp.version);",
+                  "console.log('Scene count:', sp.scenes.length);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/generate"
+          }
+        },
+        {
+          "name": "Get Latest Screenplay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Has version and scenes', () => {",
+                  "    const json = pm.response.json();",
+                  "    pm.expect(json.version).to.be.at.least(1);",
+                  "    pm.expect(json.scenes).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 — Tweak Screenplay",
+      "item": [
+        {
+          "name": "Tweak Screenplay (LLM revision)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "",
+                  "const sp = pm.response.json().screenplay;",
+                  "",
+                  "pm.test('Version incremented', () => {",
+                  "    pm.expect(sp.version).to.be.at.least(2);",
+                  "});",
+                  "",
+                  "console.log('New version:', sp.version);"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instruction\": \"Make Scene 2 more suspenseful. Add more [gasps] and [whispers] at the climax. Make Maya speak with more [hesitates] and [sorrowful] tags.\",\n  \"parameters\": {\n    \"genre_emphasis\": \"more thriller\",\n    \"emotional_intensity\": 0.95,\n    \"climax_dopamine_boost\": 0.95,\n    \"pacing\": \"fast\",\n    \"enabled_emotional_states\": [\"nervous\", \"sorrowful\", \"frustrated\"],\n    \"enabled_reactions\": [\"gasps\", \"whispers\", \"sigh\"],\n    \"enabled_cognitive_beats\": [\"pauses\", \"hesitates\", \"stammers\"],\n    \"enabled_tone_cues\": [\"deadpan\", \"flatly\"]\n  },\n  \"preserve\": [\"character names\", \"ending\", \"core plot\"]\n}"
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tweak"
+          }
+        },
+        {
+          "name": "Approve Screenplay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/approve"
+          }
+        },
+        {
+          "name": "Get Project Status (after approve)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Project moved to PLANNING_PRODUCTION', () => {",
+                  "    pm.expect(pm.response.json().status).to.eql('PLANNING_PRODUCTION');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    }
+  ]
+}

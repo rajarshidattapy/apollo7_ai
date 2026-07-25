@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run the OrpheusAI Backend development server."""
+"""Run the OrpheusAI Main Backend development server."""
 
 import uvicorn
 
@@ -8,7 +8,7 @@ from app.config import settings
 if __name__ == "__main__":
     uvicorn.run(
         "app.main:app",
-        host=settings.host,
-        port=settings.port,
+        host=settings.app_host,
+        port=settings.app_port,
         reload=settings.app_env == "development",
     )
