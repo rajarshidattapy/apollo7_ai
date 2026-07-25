@@ -80,7 +80,7 @@ export function CharacterLockWizard({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-3 md:px-10">
+      <div className="flex flex-wrap items-center gap-2 border-b border-arena-line-dark px-6 py-3 md:px-10">
         {STEPS.map((s, i) => {
           const active = s.id === step;
           const idx = STEPS.findIndex((x) => x.id === step);
@@ -90,15 +90,15 @@ export function CharacterLockWizard({
               key={s.id}
               className={`font-mono text-[10px] uppercase tracking-[0.16em] ${
                 active
-                  ? "text-accent"
+                  ? "text-arena-sun"
                   : done
-                    ? "text-paper"
-                    : "text-muted"
+                    ? "text-arena-parchment"
+                    : "text-arena-sepia"
               }`}
             >
               {s.label}
               {i < STEPS.length - 1 ? (
-                <span className="mx-2 text-line">/</span>
+                <span className="mx-2 text-arena-sepia">/</span>
               ) : null}
             </span>
           );

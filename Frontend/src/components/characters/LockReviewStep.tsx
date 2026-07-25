@@ -1,6 +1,7 @@
 "use client";
 
 import { AuthedImage } from "@/components/characters/AuthedImage";
+import { StudioButton } from "@/components/studio/StudioControls";
 import {
   canConfirmDirectorLock,
   type MockCharacter,
@@ -27,40 +28,40 @@ export function LockReviewStep({
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <header>
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
+        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-arena-sun">
           Casting booth · Step 03
         </p>
-        <h2 className="mt-2 font-display text-4xl text-paper md:text-5xl">
+        <h2 className="mt-2 font-display text-4xl text-arena-parchment md:text-5xl">
           Review lock
         </h2>
-        <p className="mt-3 text-sm text-muted">
+        <p className="mt-3 text-sm text-arena-sepia">
           Director locked identity DNA for{" "}
-          <span className="text-paper">{draft.name || "this character"}</span>.
+          <span className="text-arena-parchment">{draft.name || "this character"}</span>.
           Confirm the normalized plate and angle grid.
         </p>
       </header>
 
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-line pb-4">
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-arena-line-dark pb-4">
         <div>
-          <p className="font-display text-3xl text-paper">{draft.name}</p>
-          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+          <p className="font-display text-3xl text-arena-parchment">{draft.name}</p>
+          <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-arena-sepia">
             {draft.role || "No role set"}
             {draft.jobId ? ` · job ${draft.jobId.slice(0, 8)}` : ""}
           </p>
         </div>
         <div className="text-right">
-          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+          <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia">
             Lock strength
           </p>
-          <p className="font-display text-4xl text-accent">
+          <p className="font-display text-4xl text-arena-sun">
             {draft.lockStrength}%
           </p>
         </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2">
-        <figure className="border border-line bg-ink">
-          <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+        <figure className="border border-arena-line-dark bg-arena-charcoal">
+          <div className="aspect-[3/4] overflow-hidden bg-arena-ink">
             {normalized ? (
               <AuthedImage
                 src={normalized}
@@ -68,18 +69,18 @@ export function LockReviewStep({
                 className="h-full w-full object-cover"
               />
             ) : (
-              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-arena-sepia">
                 Normalized plate pending
               </div>
             )}
           </div>
-          <figcaption className="border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+          <figcaption className="border-t border-arena-line-dark px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-arena-sepia">
             Normalized · Director
           </figcaption>
         </figure>
 
-        <figure className="border border-line bg-ink">
-          <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+        <figure className="border border-arena-line-dark bg-arena-charcoal">
+          <div className="aspect-[3/4] overflow-hidden bg-arena-ink">
             {grid ? (
               <AuthedImage
                 src={grid}
@@ -87,21 +88,21 @@ export function LockReviewStep({
                 className="h-full w-full object-contain"
               />
             ) : (
-              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-arena-sepia">
                 Angle grid pending
               </div>
             )}
           </div>
-          <figcaption className="border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+          <figcaption className="border-t border-arena-line-dark px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-arena-sepia">
             Eight-angle grid · Casting Agent
           </figcaption>
         </figure>
       </div>
 
       {source ? (
-        <figure className="border border-line/60 bg-ink/40">
+        <figure className="border border-arena-line-dark/60 bg-arena-charcoal/40">
           <div className="flex items-center gap-4 p-3">
-            <div className="h-20 w-16 shrink-0 overflow-hidden bg-charcoal">
+            <div className="h-20 w-16 shrink-0 overflow-hidden bg-arena-ink">
               {source.startsWith("data:") ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
@@ -117,32 +118,27 @@ export function LockReviewStep({
                 />
               )}
             </div>
-            <figcaption className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+            <figcaption className="font-mono text-[10px] uppercase tracking-[0.14em] text-arena-sepia">
               Source still retained for continuity
             </figcaption>
           </div>
         </figure>
       ) : null}
 
-      {error ? <p className="text-sm text-red-300">{error}</p> : null}
+      {error ? <p className="text-sm text-arena-sun">{error}</p> : null}
 
       <div className="flex flex-wrap gap-3">
-        <button
+        <StudioButton
           type="button"
+          variant="secondary"
           onClick={onBack}
           disabled={confirming}
-          className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper disabled:opacity-40"
         >
           Back
-        </button>
-        <button
-          type="button"
-          disabled={!canLock}
-          onClick={onConfirm}
-          className="border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
-        >
+        </StudioButton>
+        <StudioButton type="button" disabled={!canLock} onClick={onConfirm}>
           {confirming ? "Persisting lock…" : "Confirm character lock"}
-        </button>
+        </StudioButton>
       </div>
     </div>
   );

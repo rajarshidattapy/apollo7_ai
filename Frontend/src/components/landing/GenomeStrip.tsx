@@ -38,15 +38,15 @@ export function GenomeStrip() {
                 <div
                   className={`h-full ${
                     current
-                      ? "w-2/3 animate-heartbeat bg-accent"
+                      ? "w-2/3 animate-heartbeat bg-arena-sun"
                       : lit
-                        ? "w-full bg-accent"
+                        ? "w-full bg-arena-sun"
                         : "w-0"
                   }`}
                 />
               </div>
               {current ? (
-                <p className="mt-3 font-mono text-[9px] uppercase tracking-[0.16em] text-accent">
+                <p className="mt-3 font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sun">
                   Active
                 </p>
               ) : lit ? (

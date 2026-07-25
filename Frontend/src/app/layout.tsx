@@ -1,29 +1,16 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
-import { Instrument_Serif, DM_Sans, IBM_Plex_Mono } from "next/font/google";
+import {
+  arenaBody,
+  arenaDisplay,
+  arenaMono,
+} from "@/lib/arena-fonts";
 import "./globals.css";
 
-const display = Instrument_Serif({
-  weight: "400",
-  subsets: ["latin"],
-  variable: "--font-display",
-});
-
-const body = DM_Sans({
-  subsets: ["latin"],
-  variable: "--font-body",
-});
-
-const mono = IBM_Plex_Mono({
-  weight: ["400", "500"],
-  subsets: ["latin"],
-  variable: "--font-mono",
-});
-
 export const metadata: Metadata = {
-  title: "OrpheusAI — Cinematic Operating System",
+  title: "Apollo7",
   description:
-    "A cinematic operating system where an AI Director orchestrates autonomous creative agents through a living neural interface.",
+    "A cinematic operating system — AI Director as magister, agents as cohorts.",
 };
 
 export default function RootLayout({
@@ -32,10 +19,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${display.variable} ${body.variable} ${mono.variable} min-h-screen bg-ink font-sans text-paper antialiased`}
-      >
+    <html
+      lang="en"
+      className={`${arenaDisplay.variable} ${arenaBody.variable} ${arenaMono.variable}`}
+    >
+      <body className="min-h-screen bg-ink font-sans font-light text-paper antialiased">
         <ClerkProvider>{children}</ClerkProvider>
       </body>
     </html>

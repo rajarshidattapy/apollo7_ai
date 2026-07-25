@@ -1,6 +1,12 @@
 "use client";
 
 import type { MockCharacter } from "@/lib/mock/session-characters";
+import {
+  StudioButton,
+  StudioInput,
+  StudioLabel,
+  StudioTextarea,
+} from "@/components/studio/StudioControls";
 
 export function IdentityStep({
   draft,
@@ -18,71 +24,58 @@ export function IdentityStep({
   return (
     <div className="mx-auto flex w-full max-w-xl flex-col gap-6">
       <header>
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
+        <p className="font-arena-sans text-[11px] font-normal uppercase tracking-[0.28em] text-arena-sun">
           Casting booth · Step 01
         </p>
-        <h2 className="mt-2 font-display text-4xl text-paper md:text-5xl">
+        <h2 className="mt-2 font-arena-display text-4xl font-medium tracking-[-0.02em] text-arena-parchment md:text-5xl">
           Identity
         </h2>
-        <p className="mt-3 text-sm text-muted">
+        <p className="mt-3 text-sm font-light text-arena-sepia">
           Name the character the Director will keep consistent across scenes.
         </p>
       </header>
 
-      <label className="block">
-        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          Name
-        </span>
-        <input
+      <div>
+        <StudioLabel htmlFor="cast-name">Name</StudioLabel>
+        <StudioInput
+          id="cast-name"
           value={draft.name}
           onChange={(e) => onChange({ ...draft, name: e.target.value })}
           placeholder="Maya Chen"
-          className="mt-2 w-full border border-line bg-ink px-4 py-3 font-display text-2xl text-paper outline-none placeholder:text-muted/40 focus:border-accent"
+          className="font-arena-display text-2xl font-medium tracking-[-0.02em]"
           autoFocus
         />
-      </label>
+      </div>
 
-      <label className="block">
-        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          Role
-        </span>
-        <input
+      <div>
+        <StudioLabel htmlFor="cast-role">Role</StudioLabel>
+        <StudioInput
+          id="cast-role"
           value={draft.role}
           onChange={(e) => onChange({ ...draft, role: e.target.value })}
           placeholder="Lead · Witness · Antagonist"
-          className="mt-2 w-full border border-line bg-ink px-4 py-3 text-sm text-paper outline-none placeholder:text-muted/40 focus:border-accent"
         />
-      </label>
+      </div>
 
-      <label className="block">
-        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-          Notes
-        </span>
-        <textarea
+      <div>
+        <StudioLabel htmlFor="cast-notes">Notes</StudioLabel>
+        <StudioTextarea
+          id="cast-notes"
           value={draft.notes}
           onChange={(e) => onChange({ ...draft, notes: e.target.value })}
           rows={4}
           placeholder="Costume, age band, continuity notes…"
-          className="mt-2 w-full resize-none border border-line bg-ink px-4 py-3 text-sm leading-relaxed text-paper outline-none placeholder:text-muted/40 focus:border-accent"
+          className="font-arena-sans text-[15px] font-light md:text-[15px]"
         />
-      </label>
+      </div>
 
       <div className="flex flex-wrap gap-3 pt-2">
-        <button
-          type="button"
-          onClick={onCancel}
-          className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper"
-        >
+        <StudioButton type="button" variant="secondary" onClick={onCancel}>
           Cancel
-        </button>
-        <button
-          type="button"
-          disabled={!canNext}
-          onClick={onNext}
-          className="border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
-        >
+        </StudioButton>
+        <StudioButton type="button" disabled={!canNext} onClick={onNext}>
           Continue to plates
-        </button>
+        </StudioButton>
       </div>
     </div>
   );

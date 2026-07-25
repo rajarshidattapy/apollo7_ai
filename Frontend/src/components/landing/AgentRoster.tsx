@@ -34,7 +34,7 @@ export function AgentRoster() {
           key={agent.name}
           className="group grid grid-cols-[auto_1fr] gap-6 border-b border-line py-6 transition hover:bg-surface/40 md:grid-cols-[5rem_1fr_1.2fr] md:gap-10 md:py-8"
         >
-          <span className="font-mono text-[11px] text-accent">
+          <span className="font-mono text-[11px] text-arena-sun">
             {String(i + 1).padStart(2, "0")}
           </span>
           <div className="flex items-center gap-3 md:contents">
@@ -45,7 +45,7 @@ export function AgentRoster() {
               {agent.role}
             </p>
           </div>
-          <span className="col-span-2 hidden h-px w-0 bg-accent transition-all duration-300 group-hover:w-16 md:col-span-1 md:mt-3 md:block md:justify-self-end" />
+          <span className="col-span-2 hidden h-px w-0 bg-arena-sun transition-all duration-300 group-hover:w-16 md:col-span-1 md:mt-3 md:block md:justify-self-end" />
         </li>
       ))}
     </ul>

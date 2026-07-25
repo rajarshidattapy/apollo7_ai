@@ -24,10 +24,10 @@ export function PlateChip({
       onClick={onClick}
       className={`border px-2.5 py-1.5 font-mono text-[9px] uppercase tracking-[0.12em] transition ${
         active
-          ? "border-accent bg-accent/15 text-accent"
+          ? "border-arena-sun bg-arena-sun/15 text-arena-sun"
           : filled
-            ? "border-line bg-surface text-paper"
-            : "border-line text-muted hover:border-paper hover:text-paper"
+            ? "border-arena-line-dark bg-arena-ink text-arena-parchment"
+            : "border-arena-line-dark text-arena-sepia hover:border-arena-parchment hover:text-arena-parchment"
       }`}
     >
       {plateLabel(angle)}

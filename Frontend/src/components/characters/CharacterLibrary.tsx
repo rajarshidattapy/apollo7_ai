@@ -19,6 +19,13 @@ import {
   withDurableAssets,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
+import {
+  STUDIO_RAIL,
+  STUDIO_RAIL_ITEM,
+  STUDIO_RAIL_LABEL,
+  STUDIO_RAIL_META,
+} from "@/lib/studio-rail";
+import { StudioButton } from "@/components/studio/StudioControls";
 
 type Mode = "empty" | "detail" | "session";
 
@@ -198,45 +205,41 @@ export function CharacterLibrary() {
 
   return (
     <div className="flex min-h-0 flex-1">
-      <aside className="flex w-[240px] shrink-0 flex-col border-r border-line bg-charcoal md:w-[280px]">
-        <div className="border-b border-line p-3">
-          <button
-            type="button"
-            onClick={() => startLock()}
-            className="flex w-full items-center justify-center gap-2 border border-accent bg-accent px-3 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper transition hover:bg-accent-deep"
-          >
+      <aside className={STUDIO_RAIL}>
+        <div className="px-6 pb-4 pt-8 md:px-8 md:pt-10">
+          <p className={`${STUDIO_RAIL_LABEL} text-arena-sun`}>Cast</p>
+          <StudioButton type="button" onClick={() => startLock()} className="mt-8">
             + Start character lock
-          </button>
+          </StudioButton>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-2">
-          <p className="px-2 py-2 font-mono text-[9px] uppercase tracking-[0.2em] text-muted">
-            Cast
-          </p>
+        <div className="flex-1 overflow-y-auto px-2 pb-6 md:px-3">
           {!ready ? (
-            <p className="px-2 py-4 text-sm text-muted">Loading…</p>
+            <p className="px-4 py-6 text-sm font-light text-arena-sepia">
+              Loading…
+            </p>
           ) : characters.length === 0 ? (
-            <p className="px-2 py-4 text-sm text-muted">
+            <p className="px-4 py-6 text-sm font-light leading-relaxed text-arena-sepia">
               No locked characters yet.
             </p>
           ) : (
-            <ul className="space-y-3">
-              {characters.map((c) => {
+            <ul>
+              {characters.map((c, i) => {
                 const active = selected?.id === c.id && mode === "detail";
                 const thumb = portraitFrom(c);
                 const localThumb = localPortraitFrom(c);
                 return (
-                  <li key={c.id} className="space-y-1.5">
+                  <li key={c.id}>
                     <button
                       type="button"
                       onClick={() => selectCharacter(c.id)}
-                      className={`flex w-full items-center gap-3 px-2 py-2.5 text-left transition ${
+                      className={`grid w-full grid-cols-[2.5rem_1fr] items-center gap-3 px-4 py-5 text-left transition md:px-5 ${
                         active
-                          ? "bg-surface focus-frame"
-                          : "hover:bg-surface/60"
+                          ? "bg-arena-charcoal/40"
+                          : "hover:bg-arena-charcoal/25"
                       }`}
                     >
-                      <span className="h-10 w-10 shrink-0 overflow-hidden border border-line bg-ink">
+                      <span className="relative h-10 w-10 shrink-0 overflow-hidden bg-arena-charcoal">
                         {thumb || localThumb ? (
                           <AuthedImage
                             src={thumb}
@@ -244,36 +247,26 @@ export function CharacterLibrary() {
                             alt=""
                             className="h-full w-full object-cover"
                           />
-                        ) : null}
+                        ) : (
+                          <span className="flex h-full w-full items-center justify-center font-arena-sans text-[11px] text-arena-sepia">
+                            {String(i + 1).padStart(2, "0")}
+                          </span>
+                        )}
                       </span>
                       <span className="min-w-0">
-                        <span className="block truncate font-display text-lg leading-none text-paper">
+                        <span
+                          className={`block truncate ${STUDIO_RAIL_ITEM} text-arena-parchment`}
+                        >
                           {c.name}
                         </span>
-                        <span className="mt-1 block truncate font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
+                        <span
+                          className={`mt-1 block truncate ${STUDIO_RAIL_META} text-arena-sepia`}
+                        >
                           {c.status} · {c.lockStrength}%
                           {c.assets.angle_grid ? " · grid" : ""}
                         </span>
                       </span>
                     </button>
-
-                    {c.assets.angle_grid ? (
-                      <button
-                        type="button"
-                        onClick={() => selectCharacter(c.id)}
-                        className="block w-full overflow-hidden border border-line bg-ink text-left"
-                        aria-label={`${c.name} angle grid`}
-                      >
-                        <AuthedImage
-                          src={c.assets.angle_grid}
-                          alt="Angle grid — 8 views"
-                          className="aspect-[2/1] w-full object-contain object-center"
-                        />
-                        <span className="block border-t border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.14em] text-muted">
-                          Angle grid · 8 views
-                        </span>
-                      </button>
-                    ) : null}
                   </li>
                 );
               })}
@@ -282,20 +275,16 @@ export function CharacterLibrary() {
         </div>
 
         {characters.length > 0 ? (
-          <div className="border-t border-line p-3">
-            <button
-              type="button"
-              onClick={clearAll}
-              className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted hover:text-accent"
-            >
+          <div className="px-6 pb-8 md:px-8">
+            <StudioButton type="button" variant="ghost" onClick={clearAll}>
               Clear cast session
-            </button>
+            </StudioButton>
           </div>
         ) : null}
       </aside>
 
-      <main className="relative flex min-w-0 flex-1 flex-col bg-ink">
-        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_80%_0%,rgba(225,6,0,0.08),transparent_40%)]" />
+      <main className="relative flex min-w-0 flex-1 flex-col bg-arena-charcoal">
+        <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_80%_0%,rgba(212,114,42,0.08),transparent_40%)]" />
 
         {mode === "session" && draft ? (
           <CharacterLockWizard
@@ -320,24 +309,24 @@ export function CharacterLibrary() {
 
         {mode === "empty" ? (
           <div className="relative flex flex-1 flex-col justify-end px-8 pb-20 pt-28 md:px-16">
-            <p className="font-mono text-[10px] uppercase tracking-[0.25em] text-accent">
+            <p className="font-sans text-[11px] font-normal uppercase tracking-[0.28em] text-arena-sun">
               Casting booth
             </p>
-            <h1 className="mt-3 max-w-2xl font-display text-5xl leading-none text-paper md:text-7xl">
+            <h1 className="mt-4 max-w-2xl font-display text-[clamp(2.75rem,7vw,4.75rem)] font-medium leading-[0.95] tracking-[-0.03em] text-arena-parchment">
               Lock a face into the genome
             </h1>
-            <p className="mt-6 max-w-md text-sm leading-relaxed text-muted">
+            <p className="mt-6 max-w-md text-base font-light leading-relaxed text-arena-sepia">
               Upload multi-angle plates or run the live booth. The Director uses
-              this DNA for cross-scene consistency — not identity verification.
+              this DNA for cross-scene continuity, not identity verification.
             </p>
-            <div className="mt-10 h-px w-24 bg-accent" />
-            <button
+            <div className="mt-10 h-px w-24 bg-arena-sun" />
+            <StudioButton
               type="button"
               onClick={() => startLock()}
-              className="mt-8 inline-flex w-fit border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-paper"
+              className="mt-8"
             >
               Start character lock
-            </button>
+            </StudioButton>
           </div>
         ) : null}
       </main>

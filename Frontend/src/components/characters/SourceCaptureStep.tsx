@@ -18,6 +18,7 @@ import {
   type CharacterJobStatus,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
+import { StudioButton } from "@/components/studio/StudioControls";
 
 type CaptureMode = "upload" | "live";
 
@@ -203,13 +204,13 @@ export function SourceCaptureStep({
     <div className="flex w-full flex-col gap-6 lg:flex-row lg:gap-10">
       <div className="min-w-0 flex-1">
         <header className="mb-5">
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-arena-sun">
             Casting booth · Step 02
           </p>
-          <h2 className="mt-2 font-display text-4xl text-paper md:text-5xl">
+          <h2 className="mt-2 font-display text-4xl text-arena-parchment md:text-5xl">
             Source still
           </h2>
-          <p className="mt-3 max-w-md text-sm text-muted">
+          <p className="mt-3 max-w-md text-sm text-arena-sepia">
             One clear front plate. The Director runs the Casting Agent to
             normalize identity and cut the eight-angle grid.
           </p>
@@ -224,8 +225,8 @@ export function SourceCaptureStep({
               onClick={() => setMode(m)}
               className={`border px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.14em] ${
                 mode === m
-                  ? "border-accent text-accent"
-                  : "border-line text-muted hover:text-paper"
+                  ? "border-arena-sun text-arena-sun"
+                  : "border-arena-line-dark text-arena-sepia hover:text-arena-parchment"
               }`}
             >
               {m === "upload" ? "Upload" : "Live booth"}
@@ -235,7 +236,7 @@ export function SourceCaptureStep({
 
         {mode === "upload" ? (
           <div
-            className="flex min-h-[280px] cursor-pointer flex-col items-center justify-center border border-dashed border-line bg-charcoal/40 px-6 py-10 transition hover:border-accent/50"
+            className="flex min-h-[280px] cursor-pointer flex-col items-center justify-center border border-dashed border-arena-line-dark bg-arena-ink/40 px-6 py-10 transition hover:border-arena-sun/50"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -243,7 +244,7 @@ export function SourceCaptureStep({
             }}
             onClick={() => inputRef.current?.click()}
           >
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-muted">
+            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-arena-sepia">
               {busy ? "Handing still to Director…" : "Drop image or click to browse"}
             </p>
             <input
@@ -262,47 +263,38 @@ export function SourceCaptureStep({
           />
         )}
 
-        <div className="mt-5 border border-line bg-ink/60 px-4 py-3">
-          <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted">
+        <div className="mt-5 border border-arena-line-dark bg-arena-charcoal/60 px-4 py-3">
+          <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sepia">
             Director
           </p>
-          <p className="mt-1 text-sm text-paper">
+          <p className="mt-1 text-sm text-arena-parchment">
             {directorLine(draft.jobStatus, stage)}
           </p>
           {jobActive ? (
-            <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-accent">
+            <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-arena-sun">
               Job {draft.jobId?.slice(0, 8)}… · {draft.jobStatus}
             </p>
           ) : null}
           {error ? (
-            <p className="mt-2 text-sm text-red-300">{error}</p>
+            <p className="mt-2 text-sm text-arena-sun">{error}</p>
           ) : null}
         </div>
 
         <div className="mt-6 flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={onBack}
-            className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper"
-          >
+          <StudioButton type="button" variant="secondary" onClick={onBack}>
             Back
-          </button>
-          <button
-            type="button"
-            disabled={!jobDone}
-            onClick={onNext}
-            className="border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
-          >
+          </StudioButton>
+          <StudioButton type="button" disabled={!jobDone} onClick={onNext}>
             Review lock
-          </button>
+          </StudioButton>
         </div>
       </div>
 
-      <aside className="w-full shrink-0 lg:w-72">
-        <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+      <aside className="w-full shrink-0 lg:w-[18rem]">
+        <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia">
           Preview
         </p>
-        <div className="aspect-[3/4] overflow-hidden border border-line bg-charcoal">
+        <div className="aspect-[3/4] overflow-hidden border border-arena-line-dark bg-arena-ink">
           {draft.assets.normalized ? (
             <AuthedImage
               src={draft.assets.normalized}
@@ -317,7 +309,7 @@ export function SourceCaptureStep({
               className="h-full w-full object-cover"
             />
           ) : (
-            <div className="flex h-full items-center justify-center px-4 text-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+            <div className="flex h-full items-center justify-center px-4 text-center font-mono text-[9px] uppercase tracking-[0.14em] text-arena-sepia">
               Awaiting still
             </div>
           )}

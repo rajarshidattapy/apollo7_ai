@@ -32,29 +32,29 @@ export function DirectorStrip() {
   const line = lines[index % lines.length] ?? lines[0];
 
   return (
-    <div className="flex items-center gap-4 border-y border-line bg-ink px-6 py-4 md:px-10">
+    <div className="flex items-center gap-4 border-y border-arena-line-dark bg-arena-charcoal px-6 py-4 md:px-10">
       <div className="flex items-center gap-2">
         <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-accent opacity-60" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+          <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-arena-sun opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-arena-sun" />
         </span>
-        <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-accent">
+        <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-arena-sun">
           Director thinking
         </span>
       </div>
-      <div className="h-4 w-px bg-line" />
+      <div className="h-4 w-px bg-arena-line-dark" />
       <p
         key={`${production?.tick}-${line}`}
-        className="animate-think-fade flex-1 truncate font-display text-lg text-paper md:text-xl"
+        className="animate-think-fade flex-1 truncate font-display text-lg text-arena-parchment md:text-xl"
       >
         {line}
       </p>
       {production ? (
-        <span className="hidden font-mono text-[10px] uppercase tracking-[0.16em] text-muted sm:inline">
+        <span className="hidden font-mono text-[10px] uppercase tracking-[0.16em] text-arena-sepia sm:inline">
           {production.director.confidence}% confidence
         </span>
       ) : (
-        <span className="hidden font-mono text-[10px] uppercase tracking-[0.16em] text-muted sm:inline">
+        <span className="hidden font-mono text-[10px] uppercase tracking-[0.16em] text-arena-sepia sm:inline">
           Idle
         </span>
       )}
