@@ -1,0 +1,23 @@
+{
+  "project_id": "hackathon-demo",
+  "scene_id": "scene-01",
+  "attempt": 1,
+  "shots": [
+    {
+      "shot_id": "shot-01",
+      "start_seconds": 0,
+      "end_seconds": 10,
+      "prompt": "Establish the protagonist and the immediate problem."
+    },
+    {
+      "shot_id": "shot-02",
+      "start_seconds": 10,
+      "end_seconds": 20,
+      "prompt": "Escalate the conflict with one readable focal action."
+    }
+  ],
+  "generator_context": {
+    "provider": "veo",
+    "preserve_identity": true
+  }
+}
