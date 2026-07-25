@@ -1,0 +1,31 @@
+---
+description: OrpheusAI product framing — cinematic OS, not AI video generator. Always apply on Frontend work.
+globs: Frontend/**/*
+alwaysApply: true
+---
+
+# OrpheusAI product framing
+
+Describe and design OrpheusAI as:
+
+> A cinematic operating system where an AI Director orchestrates a team of autonomous creative agents through a living neural interface.
+
+**Do not** frame it as “an AI video generator” or a generic generative dashboard.
+
+## Source of truth
+
+- Product: `Frontend/docs/prd.md`
+- Graphics: `Frontend/docs/graphic-style-guide.md`
+
+## When building UI, prefer these skills
+
+| Need | Skill |
+|------|--------|
+| Page composition | `/cinematic-layout` |
+| Loading / AI process visuals | `/ai-brain` |
+| Decisions / review / reasoning | `/director` |
+| Animation on AI events | `/neural-motion` |
+| Hero visuals / surface metaphors | `/cinematic-ux` |
+| General craft / polish | `/impeccable` |
+
+Every visual should communicate system activity: what the AI is thinking, which agent is working, confidence, information flow, what changed, and what happens next.

@@ -1,0 +1,225 @@
+"use client";
+
+import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
+import type { AgentState, WorkflowNodeKind } from "@/lib/mock/dashboard";
+
+export type OrpheusNodeData = {
+  label: string;
+  kind: WorkflowNodeKind;
+  state: AgentState;
+  subtitle?: string;
+};
+
+export type OrpheusNode = Node<OrpheusNodeData, "orpheus">;
+
+const stateLabel: Record<AgentState, string> = {
+  idle: "Idle",
+  running: "Running",
+  waiting: "Waiting",
+  reviewing: "Reviewing",
+  completed: "Done",
+  failed: "Failed",
+};
+
+const handleCls = "!h-2 !w-2 !border-0 !bg-accent";
+
+/** Fan-out / fan-in ports so edges don’t stack on one midpoint. */
+function NodeHandles({ kind }: { kind: WorkflowNodeKind }) {
+  if (kind === "planning") {
+    return (
+      <>
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="in"
+          className={handleCls}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-visual"
+          className={handleCls}
+          style={{ top: "18%" }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-audio"
+          className={handleCls}
+          style={{ top: "40%" }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-casting"
+          className={handleCls}
+          style={{ top: "62%" }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-locale"
+          className={handleCls}
+          style={{ top: "82%" }}
+        />
+      </>
+    );
+  }
+
+  if (kind === "director") {
+    return (
+      <>
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="from-visual"
+          className={handleCls}
+          style={{ top: "18%" }}
+        />
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="from-audio"
+          className={handleCls}
+          style={{ top: "40%" }}
+        />
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="from-casting"
+          className={handleCls}
+          style={{ top: "62%" }}
+        />
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="from-locale"
+          className={handleCls}
+          style={{ top: "82%" }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-correction"
+          className={handleCls}
+          style={{ top: "32%" }}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-assembly"
+          className={handleCls}
+          style={{ top: "68%" }}
+        />
+      </>
+    );
+  }
+
+  if (kind === "agent") {
+    return (
+      <>
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="in"
+          className={handleCls}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="out"
+          className={handleCls}
+        />
+        <Handle
+          type="target"
+          position={Position.Top}
+          id="from-correction"
+          className={handleCls}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Handle
+        type="target"
+        position={Position.Left}
+        id="in"
+        className={handleCls}
+      />
+      <Handle
+        type="source"
+        position={Position.Right}
+        id="out"
+        className={handleCls}
+      />
+    </>
+  );
+}
+
+export function OrpheusWorkflowNode({ data, selected }: NodeProps<OrpheusNode>) {
+  const active = data.state === "running" || data.state === "reviewing";
+  const isDirector = data.kind === "director";
+
+  return (
+    <div
+      className={`relative h-full w-full bg-surface px-3 py-2.5 cutout transition-transform duration-500 ease-out ${
+        selected ? "focus-frame" : "border border-line"
+      } ${active ? "z-10 scale-[1.04]" : "scale-100"}`}
+    >
+      {active ? (
+        <span
+          className={`pointer-events-none absolute -inset-1 rounded-sm border border-accent/40 ${
+            isDirector ? "animate-heartbeat" : "animate-pulse-ring"
+          }`}
+          aria-hidden
+        />
+      ) : null}
+
+      <NodeHandles kind={data.kind} />
+
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p
+            className={`font-display leading-none text-paper ${
+              isDirector ? "text-xl" : "text-lg"
+            }`}
+          >
+            {data.label}
+          </p>
+          {data.subtitle ? (
+            <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+              {data.subtitle}
+            </p>
+          ) : null}
+        </div>
+        <span
+          className={`mt-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+            data.state === "failed"
+              ? "text-accent"
+              : data.state === "completed"
+                ? "text-heat-ok"
+                : active
+                  ? "text-accent"
+                  : "text-muted"
+          }`}
+        >
+          {stateLabel[data.state]}
+        </span>
+      </div>
+
+      <div className="mt-3 h-px w-full bg-line" />
+      <div className="mt-2 flex items-center gap-2">
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${
+            active ? "bg-accent animate-heartbeat" : "bg-muted"
+          }`}
+        />
+        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+          {data.kind === "agent" ? "Agent" : "Stage"}
+        </span>
+      </div>
+    </div>
+  );
+}

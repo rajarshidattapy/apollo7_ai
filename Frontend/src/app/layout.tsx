@@ -1,22 +1,28 @@
 import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import { Instrument_Serif, DM_Sans, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
-import { Navbar } from "@/components/Navbar";
-import { Footer } from "@/components/Footer";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const display = Instrument_Serif({
+  weight: "400",
   subsets: ["latin"],
+  variable: "--font-display",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const body = DM_Sans({
   subsets: ["latin"],
+  variable: "--font-body",
+});
+
+const mono = IBM_Plex_Mono({
+  weight: ["400", "500"],
+  subsets: ["latin"],
+  variable: "--font-mono",
 });
 
 export const metadata: Metadata = {
-  title: "OrpheusAI | PocketFM Hackathon",
-  description: "AI-powered audio storytelling platform for PocketFM",
+  title: "OrpheusAI — Cinematic Operating System",
+  description:
+    "A cinematic operating system where an AI Director orchestrates autonomous creative agents through a living neural interface.",
 };
 
 export default function RootLayout({
@@ -27,13 +33,9 @@ export default function RootLayout({
   return (
     <html lang="en">
       <body
-        className={`${geistSans.variable} ${geistMono.variable} min-h-screen bg-pocket-dark font-sans antialiased`}
+        className={`${display.variable} ${body.variable} ${mono.variable} min-h-screen bg-ink font-sans text-paper antialiased`}
       >
-        <div className="flex min-h-screen flex-col">
-          <Navbar />
-          <main className="flex-1">{children}</main>
-          <Footer />
-        </div>
+        {children}
       </body>
     </html>
   );
