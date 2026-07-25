@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "description": "Replace these illustrative values with statistics fitted on held-out labelled videos.",
+  "centers": {
+    "visual_engagement": 0.0,
+    "attention_control": 0.0,
+    "semantic_integration": 0.0,
+    "social_audio_inference": 0.0,
+    "embodied_response": 0.0
+  },
+  "scales": {
+    "visual_engagement": 0.25,
+    "attention_control": 0.25,
+    "semantic_integration": 0.25,
+    "social_audio_inference": 0.25,
+    "embodied_response": 0.25
+  },
+  "weights": {
+    "visual_engagement": 0.34,
+    "attention_control": 0.34,
+    "semantic_integration": 0.16,
+    "social_audio_inference": 0.06,
+    "embodied_response": 0.1
+  },
+  "pass_threshold": 0.58,
+  "minimum_window_score": 0.46,
+  "drop_threshold": 0.1
+}
