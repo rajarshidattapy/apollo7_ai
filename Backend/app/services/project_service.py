@@ -35,7 +35,7 @@ class ProjectService:
     async def create(
         self,
         session: AsyncSession,
-        owner_id: UUID,
+        owner_id: str,
         data: ProjectCreateRequest,
     ) -> ProjectResponse:
         project = ProjectORM(
@@ -58,7 +58,7 @@ class ProjectService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> ProjectResponse:
         project = await self._get_owned(session, project_id, owner_id)
         return _to_response(project)
@@ -67,7 +67,7 @@ class ProjectService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         data: ProjectUpdateRequest,
     ) -> ProjectResponse:
         project = await self._get_owned(session, project_id, owner_id)
@@ -92,7 +92,7 @@ class ProjectService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> WorkflowRunORM:
         project = await self._get_owned(session, project_id, owner_id)
         return await orchestration_engine.start_workflow(session, project)
@@ -101,7 +101,7 @@ class ProjectService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> ProjectResponse:
         project = await self._get_owned(session, project_id, owner_id)
         if not project.current_workflow_run_id:
@@ -121,7 +121,7 @@ class ProjectService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> ProjectORM:
         result = await session.execute(
             select(ProjectORM).where(

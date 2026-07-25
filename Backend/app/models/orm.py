@@ -22,7 +22,7 @@ class ProjectORM(TimestampMixin, Base):
     __tablename__ = "projects"
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    owner_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
     title: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(64), default=ProjectStatus.DRAFT)
     source_language: Mapped[str] = mapped_column(String(16), default="en")
