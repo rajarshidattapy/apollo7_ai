@@ -98,3 +98,86 @@ class WorkflowRunStatus(StrEnum):
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class VisualMedium(StrEnum):
+    CINEMATIC_LIVE_ACTION = "cinematic_live_action"
+    DOCUMENTARY = "documentary"
+    ANIMATION_2D = "animation_2d"
+    ANIMATION_3D = "animation_3d"
+    ILLUSTRATED = "illustrated"
+    MIXED_MEDIA = "mixed_media"
+
+
+class RealismLevel(StrEnum):
+    PHOTOREALISTIC = "photorealistic"
+    REALISTIC = "realistic"
+    STYLIZED = "stylized"
+    SURREAL = "surreal"
+
+
+class AspectRatio(StrEnum):
+    WIDESCREEN_16_9 = "16:9"
+    CINEMA_2_39 = "2.39:1"
+    SQUARE_1_1 = "1:1"
+    VERTICAL_9_16 = "9:16"
+    CLASSIC_4_3 = "4:3"
+
+
+class SceneTransitionType(StrEnum):
+    CONTINUOUS = "continuous"
+    TIME_CUT = "time_cut"
+    LOCATION_CUT = "location_cut"
+    MONTAGE = "montage"
+
+
+class ShotSize(StrEnum):
+    EXTREME_WIDE = "extreme_wide"
+    WIDE = "wide"
+    FULL = "full"
+    MEDIUM_WIDE = "medium_wide"
+    MEDIUM = "medium"
+    MEDIUM_CLOSE = "medium_close"
+    CLOSE_UP = "close_up"
+    EXTREME_CLOSE_UP = "extreme_close_up"
+    INSERT = "insert"
+    POV = "pov"
+
+
+class CameraAngle(StrEnum):
+    EYE_LEVEL = "eye_level"
+    LOW = "low"
+    HIGH = "high"
+    DUTCH = "dutch"
+    OVERHEAD = "overhead"
+    GROUND = "ground"
+
+
+class CameraMovement(StrEnum):
+    STATIC = "static"
+    PAN = "pan"
+    TILT = "tilt"
+    DOLLY = "dolly"
+    TRACK = "track"
+    CRANE = "crane"
+    HANDHELD = "handheld"
+    STEADICAM = "steadicam"
+    ZOOM = "zoom"
+    ORBIT = "orbit"
+
+
+class ScreenPosition(StrEnum):
+    LEFT = "left"
+    CENTER_LEFT = "center_left"
+    CENTER = "center"
+    CENTER_RIGHT = "center_right"
+    RIGHT = "right"
+    BACKGROUND = "background"
+    FOREGROUND = "foreground"
+    OFFSCREEN = "offscreen"
+
+
+class AudioMixMode(StrEnum):
+    REPLACE = "replace"
+    MIX = "mix"
+    UNDERLAY = "underlay"
