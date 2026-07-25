@@ -63,49 +63,266 @@ EMOTION = {
 }
 PAUSE_MS = {"slow": 400, "medium": 250, "fast": 150}
 
-DUCK_UNDER = 0.05  # bed gain under speech (~-26 dB)
-DUCK_GAP = 0.40  # bed gain in gaps (~-8 dB); 18 dB duck depth, per prd.md §0.1
+# Upstream stages (and LLMs) use a much richer emotion vocabulary than we can voice;
+# fold it onto the table above rather than dropping everything to neutral.
+EMOTION_ALIASES = {
+    "afraid": "fearful", "anxious": "fearful", "apprehensive": "fearful", "concerned": "fearful",
+    "nervous": "fearful", "scared": "fearful", "tense": "fearful", "worried": "fearful",
+    "apologetic": "sad", "grief": "sad", "melancholy": "sad", "regretful": "sad",
+    "resigned": "sad", "sorrowful": "sad", "wistful": "sad",
+    "annoyed": "angry", "frustrated": "angry", "furious": "angry", "irritated": "angry",
+    "cheerful": "happy", "grateful": "happy", "joyful": "happy", "relieved": "happy", "warm": "happy",
+    "eager": "excited", "urgent": "excited",
+    "astonished": "surprised", "shocked": "surprised",
+    "shouts": "shouting", "yelling": "shouting",
+    "hushed": "whispering", "quiet": "whispering", "whisper": "whispering",
+    "exhausted": "tired", "weary": "tired",
+    "calm": "neutral", "curious": "neutral", "determined": "neutral", "flat": "neutral",
+    "flatly": "neutral", "observant": "neutral", "philosophical": "neutral", "practical": "neutral",
+    "reflective": "neutral", "thoughtful": "neutral", "uncertain": "neutral",
+}
+PACE_BY_EMOTION = {"sad": "slow", "tired": "slow", "whispering": "slow", "angry": "fast", "excited": "fast"}
+
+
+def map_emotion(word: str | None) -> str:
+    """Nearest voiceable emotion, or neutral."""
+    w = str(word or "").strip().lower()
+    return w if w in EMOTION else EMOTION_ALIASES.get(w, "neutral")
+
+SPEECH_PEAK = 29_000  # ~-1 dBFS
+BED_RMS = 7_000  # beds are levelled by RMS (~-13 dBFS), not peak: one transient in the
+BED_CEILING = 26_000  # ambience would otherwise drag the whole bed inaudibly quiet.
+# The ceiling is the post-duck peak allowance, leaving headroom for the speech on top.
+BED_MAX_GAIN = 32.0  # generated ambience can come back very quiet; lift it even so
+DUCK_UNDER = 0.06  # so these gains mean real dBFS: ~-25 dB under speech
+DUCK_GAP = 0.45  # and ~-7 dB in gaps — the ~18 dB duck depth from prd.md §0.1
 FADE_IN_S, FADE_OUT_S = 2.0, 3.0
+FADE_MAX_FRACTION = 0.15  # never ramp more than this much of a short piece
+
+# A duck that jumps straight between the two gains clicks at every line boundary,
+# so the envelope is rate-limited like a real ducker: dip fast, recover gently.
+DUCK_ATTACK_MS = 40
+DUCK_RELEASE_MS = 160
+ENV_BLOCK_MS = 5  # envelope resolution
+EDGE_FADE_MS = 4  # de-click the start/end of each rendered line
+
+SFX_MODEL = "eleven_text_to_sound_v2"  # the only model that supports loop=true
+SFX_MAX_S = 30.0  # hard API ceiling per generation
+SFX_PROMPT_INFLUENCE = 0.6  # above the 0.3 default: follow the scene's ambience description closely
 
 
 # --------------------------------------------------------------------------
 # stage 1 — script understanding
 # --------------------------------------------------------------------------
 
-EXTRACT_SYSTEM = """You are a script analyst preparing a screenplay for AI voice casting.
+EXTRACT_SYSTEM = """You are a script analyst preparing a script for AI voice casting.
 
-For every character infer: gender (male/female/unspecified - only if clearly implied by
-name, pronouns or dialogue context), age_range (child/teen/young_adult/adult/elderly),
-accent_hint (e.g. "indian english", "british english", "neutral american"),
-personality_tone, and description (one sentence on who they are and how they sound).
+WHAT BECOMES A TURN — this decides what the listener hears, so be exact:
+- Every line of dialogue is a turn, spoken by its character.
+- Narration is a turn too. Prose paragraphs, and anything labelled "Narrator:", are spoken
+  by a narrator character - create one (name it "Narrator") whenever the script has prose.
+  NEVER drop narration: it usually carries the story.
+- Parenthetical stage directions on their own line - "(Meera sighs.)", "(A brief silence.)" -
+  are NOT spoken. Skip them as turns, but use them to set the emotion of the surrounding
+  lines and to inform "background".
+- An inline parenthetical inside a line - "Arjun: (out of breath) I know" - is a delivery
+  note: strip it from "text" and fold it into "emotion"/"intensity"/"subtext".
+- Split long narration into separate turns at sentence boundaries so captions stay short.
+- Keep the turns in script order and cover the whole script from first line to last.
 
-For every line infer:
-- emotion: one of [neutral, happy, sad, angry, fearful, surprised, sarcastic, whispering, shouting]
+For every character infer: gender (only if clearly implied by name, pronouns or context),
+age_range, accent_hint (e.g. "indian english", "british english", "neutral american" -
+names and setting are a signal), personality_tone, and description (one sentence on who
+they are and how they should sound).
+
+For every turn infer:
+- emotion: you MUST pick from the allowed list, even when a more precise word exists
+  (an apologetic or regretful line is "sad"; a wistful or reflective one is "neutral").
 - intensity: 0.0-1.0
-- pace: slow | medium | fast (sad/tired -> slow, happy/urgent -> fast)
-- subtext: one short phrase, only if surface emotion and true intent differ
-- scene_id: integer, incremented at each scene/beat boundary
+- pace: sad/tired/reflective -> slow, happy/urgent/angry -> fast
+- subtext: one short phrase, only when surface emotion and true intent differ
+- scene_id: 1-based, incremented at each scene heading or beat boundary
 
-The script may be multilingual. Set "language" to the dominant language (BCP-47, e.g. "en",
-"hi", "es") and each turn's "language" to that line's own language. Keep every turn's text
-in its original language and script - never translate or transliterate.
+The script may be multilingual. Set "language" to the dominant language (BCP-47) and each
+turn's "language" to that line's own language. Keep every turn's text in its original
+language and script - never translate or transliterate.
 
-"background" describes the continuous audio bed for the whole piece: setting, ambience and
-scoring in one prompt-ready sentence (e.g. "rain on a tin roof under a slow, sparse piano").
+"background" is the continuous ambience bed for the whole piece, as one prompt-ready
+sentence describing the environment (e.g. "heavy rain on a tin roof, distant thunder").
+Describe sound, not music. Never invent a gender or ethnicity the text doesn't support."""
 
-Never invent a gender or ethnicity the text doesn't support - default to "unspecified".
-Output strict JSON matching:
-{"title": str, "scene_mood": str, "background": str, "background_suggestion": str,
- "language": str, "summary": str,
- "characters": [{"id": "char_1", "name": str, "gender": str, "age_range": str,
-                 "accent_hint": str, "personality_tone": str, "description": str}],
- "turns": [{"turn_id": int, "scene_id": int, "character_id": "char_1", "text": str,
-            "language": str, "emotion": str, "intensity": float, "pace": str, "subtext": str}]}
-No prose outside JSON."""
+
+def _obj(props: dict) -> dict:
+    # strict mode requires every property listed in `required` and no extras
+    return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
+
+
+# Enforced server-side, so `emotion` can only come back as something EMOTION can voice.
+# Adding a row to EMOTION widens the enum automatically.
+SCENE_SCHEMA = _obj(
+    {
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "scene_mood": {"type": "string"},
+        "background": {"type": "string"},
+        "language": {"type": "string"},
+        "characters": {
+            "type": "array",
+            "items": _obj(
+                {
+                    "id": {"type": "string"},
+                    "name": {"type": "string"},
+                    "gender": {"type": "string", "enum": ["male", "female", "unspecified"]},
+                    "age_range": {
+                        "type": "string",
+                        "enum": ["child", "teen", "young_adult", "adult", "elderly", "unspecified"],
+                    },
+                    "accent_hint": {"type": "string"},
+                    "personality_tone": {"type": "string"},
+                    "description": {"type": "string"},
+                }
+            ),
+        },
+        "turns": {
+            "type": "array",
+            "items": _obj(
+                {
+                    "turn_id": {"type": "integer"},
+                    "scene_id": {"type": "integer"},
+                    "character_id": {"type": "string"},
+                    "text": {"type": "string"},
+                    "language": {"type": "string"},
+                    "emotion": {"type": "string", "enum": list(EMOTION)},
+                    "intensity": {"type": "number"},
+                    "pace": {"type": "string", "enum": ["slow", "medium", "fast"]},
+                    "subtext": {"type": "string"},
+                }
+            ),
+        },
+    }
+)
+
+
+def from_screenplay(data: dict) -> dict:
+    """OrpheusAI-style screenplay JSON -> Scene JSON, with no LLM call.
+
+    The screenplay already carries characters, per-line emotion, delivery tags and
+    scene boundaries, so re-extracting it would be slower, costlier and lossier.
+
+    Narration is placed before a scene's dialogue: the two arrays are separately
+    numbered ("n1…" vs "1…"), so there is no interleaved order to recover.
+    """
+    sp = data.get("screenplay") or data
+    analysis = sp.get("analysis") or {}
+    chars: dict[str, dict] = {}
+
+    def cid(name: str) -> str:
+        if name not in chars:
+            chars[name] = {
+                "id": f"char_{len(chars) + 1}",
+                "name": name,
+                "gender": "unspecified",
+                "age_range": "unspecified",
+                "accent_hint": "",
+                "personality_tone": "",
+                "description": "",
+            }
+        return chars[name]["id"]
+
+    for profile in analysis.get("character_profiles") or []:
+        name = profile.get("name")
+        if not name:
+            continue
+        cid(name)
+        style = profile.get("speaking_style") or ""
+        feels = ", ".join(profile.get("dominant_emotions") or [])
+        chars[name]["personality_tone"] = style
+        chars[name]["description"] = "; ".join(p for p in (style, f"dominant emotions: {feels}" if feels else "") if p)
+
+    def tags(*parts: str | None) -> str:
+        return ", ".join(p.strip() for p in parts if p and str(p).strip())
+
+    turns: list[dict] = []
+
+    def add(scene_id: int, name: str, text: str, emotion: str, intensity: float, subtext: str) -> None:
+        if not (text or "").strip():
+            return
+        emotion = map_emotion(emotion)
+        turns.append(
+            {
+                "turn_id": len(turns) + 1,
+                "scene_id": scene_id,
+                "character_id": cid(name),
+                "text": text.strip(),
+                "language": sp.get("language") or "en",
+                "emotion": emotion,
+                "intensity": intensity,
+                "pace": PACE_BY_EMOTION.get(emotion, "medium"),
+                "subtext": subtext,
+            }
+        )
+
+    locations: list[str] = []
+    for i, sc in enumerate(sp.get("scenes") or [], 1):
+        scene_id = sc.get("sequence_number") or i
+        # dopamine_intensity is a 1-10 beat score; it maps straight onto style exaggeration
+        intensity = min(1.0, max(0.0, float(sc.get("dopamine_intensity") or 5) / 10))
+        if sc.get("location"):
+            locations.append(sc["location"])
+        for n in sc.get("narration") or []:
+            add(
+                scene_id,
+                "Narrator",
+                n.get("text", ""),
+                n.get("emotional_state") or n.get("tone_cue"),
+                intensity,
+                tags(n.get("tone_cue")),
+            )
+        for d in sc.get("dialogue") or []:
+            # `text` is the spoken words; the bracket tags in `formatted_line` are only
+            # rendered by eleven_v3, so they ride in subtext instead of being read aloud
+            add(
+                scene_id,
+                d.get("character_name") or "Narrator",
+                d.get("text", ""),
+                d.get("emotional_state") or d.get("tone_cue"),
+                intensity,
+                tags(d.get("tone_cue"), d.get("cognitive_beat"), d.get("reaction")),
+            )
+
+    mood = ", ".join(filter(None, [analysis.get("primary_genre"), *(analysis.get("dominant_emotions") or [])]))
+    seen = list(dict.fromkeys(locations))
+    return {
+        "title": sp.get("title") or "Untitled screenplay",
+        "summary": analysis.get("emotional_arc_summary") or "",
+        "scene_mood": mood or "neutral",
+        "background": f"Ambience of {', then '.join(seen)}" if seen else (mood or "quiet room tone"),
+        "language": sp.get("language") or "en",
+        "characters": list(chars.values()),
+        "turns": turns,
+    }
+
+
+def _as_screenplay(script: str) -> dict | None:
+    """Structured screenplay JSON, or None if this is plain prose."""
+    text = script.strip()
+    if not text.startswith("{"):
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if isinstance(data, dict) and (data.get("screenplay") or data.get("scenes")):
+        return data
+    return None
 
 
 def extract(script: str) -> dict:
     """Raw script -> Scene JSON (prd.md §2)."""
+    screenplay = _as_screenplay(script)
+    if screenplay is not None:
+        print("[stage1] structured screenplay detected — skipping LLM extraction")
+        return from_screenplay(screenplay)
     if OPENAI_KEY:
         try:
             return _extract_llm(script)
@@ -120,7 +337,10 @@ def _extract_llm(script: str) -> dict:
         headers={"Authorization": f"Bearer {OPENAI_KEY}"},
         json={
             "model": OPENAI_MODEL,
-            "response_format": {"type": "json_object"},
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "scene", "strict": True, "schema": SCENE_SCHEMA},
+            },
             "temperature": 0.2,
             "messages": [
                 {"role": "system", "content": EXTRACT_SYSTEM},
@@ -138,6 +358,8 @@ def _extract_llm(script: str) -> dict:
 
 SCENE_RE = re.compile(r"^\s*[\[\(]?\s*scene\b", re.I)
 SPEAKER_RE = re.compile(r"^\s*([A-Z][\w' .-]{1,30}):\s*(.+)$")
+STAGE_RE = re.compile(r"^\s*\(.*\)\s*$", re.S)  # a whole line in parens = stage direction
+INLINE_RE = re.compile(r"\(([^()]{0,60})\)\s*")  # "(out of breath) I know" = delivery note
 
 
 def _extract_naive(script: str) -> dict:
@@ -168,8 +390,14 @@ def _extract_naive(script: str) -> dict:
             if turns:
                 scene_id += 1
             continue
+        if STAGE_RE.match(line):  # stage directions are never spoken
+            continue
         m = SPEAKER_RE.match(line)
         speaker, text = (m.group(1).strip(), m.group(2).strip()) if m else ("Narrator", line)
+        subtext = " ".join(INLINE_RE.findall(text)).strip()
+        text = INLINE_RE.sub("", text).strip()
+        if not text:
+            continue
         for sentence in _sentences(text):
             turns.append(
                 {
@@ -180,7 +408,7 @@ def _extract_naive(script: str) -> dict:
                     "emotion": "neutral",
                     "intensity": 0.5,
                     "pace": "medium",
-                    "subtext": "",
+                    "subtext": subtext,
                 }
             )
     return {
@@ -292,12 +520,13 @@ def cast(characters: list[dict]) -> dict[str, str]:
 
 def prosody(turn: dict) -> tuple[str, dict]:
     """Turn -> (text with audio tags, voice_settings incl. speed)."""
-    emotion = turn.get("emotion", "neutral")
-    if emotion not in EMOTION:  # LLMs stray from the enum; silent fallback would hide it
-        print(f"[stage3] unmapped emotion {emotion!r} -> neutral; add it to EMOTION to voice it")
-    stability, style, speed = EMOTION.get(emotion, EMOTION["neutral"])
-    style = round(min(1.0, style * (0.5 + float(turn.get("intensity", 0.5)))), 2)
-    speed = {"slow": speed * 0.92, "fast": speed * 1.08}.get(turn.get("pace"), speed)
+    raw = str(turn.get("emotion") or "neutral")
+    emotion = map_emotion(raw)
+    if raw.lower() not in EMOTION and emotion == "neutral" and raw.lower() != "neutral":
+        print(f"[stage3] unmapped emotion {raw!r} -> neutral; add it to EMOTION_ALIASES to voice it")
+    stability, style, speed = EMOTION[emotion]
+    style = round(min(1.0, style * (0.5 + float(turn.get("intensity") or 0.5))), 2)
+    speed = {"slow": speed * 0.92, "fast": speed * 1.08}.get(str(turn.get("pace") or ""), speed)
     settings = {
         "stability": stability,
         "similarity_boost": 0.75,
@@ -339,21 +568,36 @@ def tts(text: str, voice_id: str, settings: dict) -> bytes:
     return r.content
 
 
-def music_bed(prompt: str, length_ms: int) -> bytes:
-    """One continuous bed for the whole runtime (prd.md §6), cached by prompt+length."""
-    key = hashlib.sha256(f"{prompt}|{length_ms // 5000}".encode()).hexdigest()[:16]
+def background_bed(prompt: str, length_ms: int) -> bytes:
+    """One continuous background bed for the whole runtime (prd.md §6).
+
+    Uses Text-to-Sound-Effects, which caps a generation at 30s — so anything longer
+    is generated as a seamless loop (`loop=true`) and repeated by _fit().
+    Cached by prompt+duration; generation is billed per call.
+    """
+    seconds = round(max(0.5, min(SFX_MAX_S, length_ms / 1000)), 1)
+    key = hashlib.sha256(f"{prompt}|{seconds}".encode()).hexdigest()[:16]
     path = _dir(CACHE) / f"bed_{key}.pcm"
     if path.exists():
-        return path.read_bytes()  # generation is billed per call, so reuse aggressively
+        return path.read_bytes()
     r = httpx.post(
-        f"{EL}/music",
+        f"{EL}/sound-generation",
         headers=_el_headers(),
         params={"output_format": FMT},
-        json={"prompt": prompt, "music_length_ms": max(10_000, min(length_ms, 300_000))},
+        json={
+            "text": prompt,
+            "model_id": SFX_MODEL,
+            "loop": True,
+            "duration_seconds": seconds,
+            "prompt_influence": SFX_PROMPT_INFLUENCE,
+        },
         timeout=300,
     )
     r.raise_for_status()
-    path.write_bytes(r.content)
+    try:
+        path.write_bytes(r.content)
+    except OSError as exc:
+        print(f"[stage6] could not cache bed ({exc}); continuing")
     return r.content
 
 
@@ -384,25 +628,52 @@ def _fit(bed: bytes, n: int) -> bytes:
     return out[: n - n % 2]
 
 
-def _fade(pcm: bytes, steps: int = 24) -> bytes:
-    """Linear fade in/out, applied in chunks so it stays a handful of audioop calls."""
+def _ramp(body: bytearray, span: int, fade_in: bool, steps: int) -> None:
+    """Linear ramp over `span` bytes, in chunks — a handful of audioop calls."""
+    span &= ~1
+    if span < steps * 2:
+        return
+    chunk = (span // steps) & ~1
+    for i in range(steps):
+        g = (i + 1) / steps if fade_in else 1 - (i + 1) / steps
+        lo = i * chunk if fade_in else len(body) - span + i * chunk
+        body[lo : lo + chunk] = audioop.mul(bytes(body[lo : lo + chunk]), 2, g)
+
+
+def _fade(pcm: bytes) -> bytes:
     body = bytearray(pcm)
-    for seconds, fade_in in ((FADE_IN_S, True), (FADE_OUT_S, False)):
-        span = min(int(SR * seconds) * 2, len(body) // 2)
-        if span < steps * 2:
-            continue
-        chunk = (span // steps) & ~1
-        for i in range(steps):
-            g = (i + 1) / steps if fade_in else 1 - (i + 1) / steps
-            lo = i * chunk if fade_in else len(body) - span + i * chunk
-            body[lo : lo + chunk] = audioop.mul(bytes(body[lo : lo + chunk]), 2, g)
+    cap = int(len(body) * FADE_MAX_FRACTION)
+    _ramp(body, min(int(SR * FADE_IN_S) * 2, cap), True, 24)
+    _ramp(body, min(int(SR * FADE_OUT_S) * 2, cap), False, 24)
     return bytes(body)
 
 
-def normalize(pcm: bytes, target: int = 29_000) -> bytes:
+def edge_fade(pcm: bytes, ms: float = EDGE_FADE_MS) -> bytes:
+    """A few ms of ramp at each end, so a clip that starts mid-waveform doesn't click."""
+    body = bytearray(pcm)
+    span = min(int(SR * ms / 1000) * 2, len(body) // 4)
+    _ramp(body, span, True, 8)
+    _ramp(body, span, False, 8)
+    return bytes(body)
+
+
+def normalize(pcm: bytes, target: int = SPEECH_PEAK, max_gain: float = 8.0) -> bytes:
     # ponytail: peak normalise to ~-1 dBFS instead of -16 LUFS; swap in pyloudnorm if loudness matters
     peak = audioop.max(pcm, 2) or 1
-    return audioop.mul(pcm, 2, min(4.0, target / peak))
+    return audioop.mul(pcm, 2, min(max_gain, target / peak))
+
+
+def level_bed(pcm: bytes) -> bytes:
+    """Level a bed by RMS so its *perceived* loudness is predictable.
+
+    Peak normalising ambience is wrong: a single transient (a brake screech, a
+    thunderclap) pins the peak and leaves the bed inaudible. Generated beds often
+    arrive already peaking at full scale, so the clip guard is measured against the
+    loudest the bed can get *after* ducking — otherwise it blocks the lift entirely.
+    """
+    rms = audioop.rms(pcm, 2) or 1
+    peak = audioop.max(pcm, 2) or 1
+    return audioop.mul(pcm, 2, min(BED_MAX_GAIN, BED_RMS / rms, BED_CEILING / (peak * DUCK_GAP)))
 
 
 def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
@@ -413,12 +684,27 @@ def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
     total = sum(len(pcm) for pcm, _ in segments)
     if not bed or not total:
         return b""
-    fitted = _fit(bed, total)
-    out, pos = [], 0
+    # Level the generated bed FIRST: ambience comes back at wildly different
+    # levels, and ducking a quiet bed by a fixed gain makes it inaudible.
+    fitted = level_bed(_fit(bed, total))
+
+    # Per-segment target gains, as (end_byte, gain) boundaries.
+    bounds, pos = [], 0
     for pcm, is_speech in segments:
-        n = len(pcm)
-        out.append(audioop.mul(fitted[pos : pos + n], 2, DUCK_UNDER if is_speech else DUCK_GAP))
-        pos += n
+        pos += len(pcm)
+        bounds.append((pos, DUCK_UNDER if is_speech else DUCK_GAP))
+
+    block = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)
+    span = DUCK_GAP - DUCK_UNDER
+    down = span * ENV_BLOCK_MS / DUCK_ATTACK_MS  # max gain change per block
+    up = span * ENV_BLOCK_MS / DUCK_RELEASE_MS
+    out, gain, i = [], bounds[0][1], 0
+    for off in range(0, len(fitted), block):
+        while i < len(bounds) - 1 and off >= bounds[i][0]:
+            i += 1
+        target = bounds[i][1]
+        gain = min(target, gain + up) if target > gain else max(target, gain - down)
+        out.append(audioop.mul(fitted[off : off + block], 2, gain))
     return _fade(b"".join(out))
 
 
@@ -498,7 +784,7 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     cues: list[dict] = []
     for turn in scene["turns"]:
         text, settings = prosody(turn)
-        pcm = tts(text, voices.get(turn.get("character_id"), DEFAULT_VOICE), settings)
+        pcm = edge_fade(tts(text, voices.get(turn.get("character_id"), DEFAULT_VOICE), settings))
         segments.append((pcm, True))
         segments.append((silence(PAUSE_MS.get(turn.get("pace"), 250)), False))
         cues.append(
@@ -521,22 +807,18 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     bed, bed_prompt = b"", ""
     if music and total_ms:
         try:
-            bed_prompt = (
-                f"{scene.get('background') or scene.get('background_suggestion') or scene.get('scene_mood', 'calm')}"
-                " — continuous background bed, sparse, slow, loops well, no vocals"
+            ambience = (
+                scene.get("background") or scene.get("background_suggestion") or scene.get("scene_mood") or "calm room"
             )
-            bed = music_bed(bed_prompt, total_ms)
+            bed_prompt = f"{ambience}. Continuous ambient background loop, steady and unobtrusive, no speech."
+            bed = background_bed(bed_prompt, total_ms)
         except Exception as exc:
             bed_prompt = ""
             print(f"[stage6] background unavailable ({exc}); rendering speech only")
 
-    speech, background, mixed = stems(segments, bed)
-    duration = write_wav(OUT / f"{job}_speech.wav", speech)
-    write_wav(OUT / f"{job}_mixed.wav", mixed)
-    if background:
-        write_wav(OUT / f"{job}_background.wav", background)
+    _, background, mixed = stems(segments, bed)
+    duration = write_wav(OUT / f"{job}.wav", mixed)
 
-    _dir(OUT)
     (OUT / f"{job}.srt").write_text(build_srt(cues), encoding="utf-8")
     beats = build_cue_sheet(cues)
     (OUT / f"{job}.json").write_text(
@@ -551,13 +833,10 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     return {
         "job": job,
         "duration": round(duration, 2),
-        "speech_url": f"/out/{job}_speech.wav",
-        "background_url": f"/out/{job}_background.wav" if background else None,
-        "mixed_url": f"/out/{job}_mixed.wav",
-        "audio_url": f"/out/{job}_mixed.wav",  # back-compat
+        "audio_url": f"/out/{job}.wav",
         "srt_url": f"/out/{job}.srt",
         "data_url": f"/out/{job}.json",
-        "has_music": bool(background),
+        "has_background": bool(background),
         "background_prompt": bed_prompt,
         "scene": scene,
         "voices": voices,

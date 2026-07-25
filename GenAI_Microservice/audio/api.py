@@ -23,7 +23,8 @@ app.mount("/out", StaticFiles(directory=pipeline.OUT), name="out")
 
 
 class RenderRequest(BaseModel):
-    script: str = Field(..., min_length=1, max_length=20_000)
+    # Structured screenplay JSON is far bigger than the prose it represents
+    script: str = Field(..., min_length=1, max_length=400_000)
     music: bool = True
 
 

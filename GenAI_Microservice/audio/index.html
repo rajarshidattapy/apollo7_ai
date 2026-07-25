@@ -128,8 +128,8 @@
         <h2 style="margin-top:20px">Cast</h2>
         <div id="cast"></div>
 
-        <h2 style="margin-top:20px">Tracks</h2>
-        <div id="tracks"></div>
+        <h2 style="margin-top:20px">Audio</h2>
+        <audio id="player" controls preload="metadata"></audio>
 
         <h2 style="margin-top:20px">Captions</h2>
         <div class="cues" id="cues"></div>
@@ -270,7 +270,7 @@ function show(d) {
 
   $('meta').innerHTML = [
     `${d.duration}s`, `${cues.length} lines`, `${(s.characters || []).length} characters`,
-    `${(d.cue_sheet || []).length} beats`, d.has_music ? 'background generated' : 'speech only',
+    `${(d.cue_sheet || []).length} beats`, d.has_background ? 'background bed' : 'speech only',
     s.language || ''
   ].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join('');
 
@@ -295,18 +295,9 @@ function show(d) {
     </div>`;
   }).join('') + '</div>';
 
-  // --- tracks: dialogue / background / mixed ---
-  $('tracks').innerHTML = [
-    ['Mixed', 'both stems together', d.mixed_url, true],
-    ['Dialogue', 'voices only, no bed', d.speech_url, false],
-    ['Background', d.has_music ? 'generated bed, ducked to fit' : 'not generated', d.background_url, false]
-  ].map(([name, note, url, main]) => url ? `<div class="track">
-      <div class="label"><b>${name}</b><span>${esc(note)}</span></div>
-      <audio controls preload="metadata" ${main ? 'id="player"' : ''} src="${API + url}"></audio>
-    </div>` : `<div class="track"><div class="label"><b>${name}</b><span>${esc(note)}</span></div></div>`
-  ).join('');
+  $('player').src = API + d.audio_url;
 
-  // --- captions (mixed track drives the highlight) ---
+  // --- captions ---
   $('cues').innerHTML = cues.map((c, i) =>
     `<div class="cue" data-i="${i}"><span class="t">${c.start.toFixed(2)}</span>` +
     `<span class="who">${esc(c.speaker)}</span><span class="txt">${esc(c.text)}` +
@@ -324,8 +315,7 @@ function show(d) {
     ).join('');
 
   $('links').innerHTML = [
-    ['mixed.wav', d.mixed_url], ['dialogue.wav', d.speech_url],
-    ['background.wav', d.background_url], ['captions.srt', d.srt_url], ['scene.json', d.data_url]
+    ['audio.wav', d.audio_url], ['captions.srt', d.srt_url], ['scene.json', d.data_url]
   ].filter(([, u]) => u).map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
 
   $('empty').hidden = true;
