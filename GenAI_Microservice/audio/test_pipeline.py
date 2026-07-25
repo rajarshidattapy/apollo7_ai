@@ -61,8 +61,10 @@ def main() -> None:
     assert 0.7 < ratio < 1.4, f"a transient must not decide the bed's level (ratio {ratio:.2f})"
 
     # the bed has to land at the level the constants promise, not wherever the API left it.
-    # Measure the settled tail of the gap — the head of it is still ramping back up.
-    settled = background[2 * (p.SR + 4000) : 2 * (p.SR + 6000)]
+    # Measured in a gap long enough for the release to settle AND for the lookahead dip
+    # into the next line to stay clear: a 250 ms gap never reaches full level, by design.
+    roomy = p.duck_bed([(tone(1000), True), (p.silence(1500), False), (tone(500), True)], tone(300, 6000))
+    settled = roomy[2 * int(p.SR * 1.6) : 2 * int(p.SR * 1.8)]
     gap_db = 20 * math.log10(max(1, audioop.rms(settled, 2)) / 32768)
     want_db = 20 * math.log10(p.BED_RMS * p.DUCK_GAP / 32768)
     assert abs(gap_db - want_db) < 3, f"bed in gaps should sit near {want_db:.1f} dBFS, got {gap_db:.1f}"
@@ -161,12 +163,49 @@ def main() -> None:
     # the crossfade means neither bed cuts out abruptly at the handover
     assert 0.4 < at(ambience_layer, 4.2) / max(1, at(ambience_layer, 5.0)) < 2.5, "beds should cross-fade"
 
-    # an event landing under speech must stay audible; ambience there is pushed right down
-    speech_segs = [(tone(6000), True)]
-    ev = p.duck_track(speech_segs, events_layer[:2 * p.SR * 6], p.EVENT_DUCK_UNDER, p.EVENT_DUCK_GAP)
-    amb = p.duck_track(speech_segs, ambience_layer[:2 * p.SR * 6])
-    assert at(ev, 2.1) > 4 * at(amb, 2.1), "events must survive the duck that ambience does not"
+    # --- sidechain duck driven by a speech-activity envelope ---
+    # a pause *inside* a line must open the duck: line boundaries alone would miss it
+    spoken = tone(1000) + p.silence(500) + tone(1000)
+    env = p.speech_envelope(spoken)
+    mid = len(env) // 2
+    assert env[5] and env[-5], "speech blocks must register"
+    assert not env[mid], "an intra-line pause must read as silence"
+
+    bed = p.level_bed(tone(len(spoken) // 2 // p.SR * 1000 or 2500))
+    ducked = p.duck_track(p.level_bed(p._fit(bed, len(spoken))), env)
+    win = 2 * int(p.SR * 0.1)
+    lvl = lambda t, s: audioop.rms(t[2 * int(p.SR * s):2 * int(p.SR * s) + win], 2)  # noqa: E731
+    assert lvl(ducked, 1.35) > 2 * lvl(ducked, 0.7), "the bed must come back up inside the pause"
+
+    # lookahead: the duck is already at depth ON the first syllable, not 80 ms into it
+    onset = p.duck_track(p.level_bed(p._fit(bed, len(spoken))), p.speech_envelope(p.silence(500) + spoken))
+    win = 2 * int(p.SR * 0.04)
+    first = audioop.rms(onset[2 * int(p.SR * 0.5):2 * int(p.SR * 0.5) + win], 2)
+    settled = audioop.rms(onset[2 * int(p.SR * 1.0):2 * int(p.SR * 1.0) + win], 2)
+    assert first < 1.6 * settled, f"bed masks the line's first syllable ({first} vs settled {settled})"
+
+    # an event is peaky (an impact IS a transient), and it plays at EVENT_DUCK_GAP in gaps.
+    # Sizing its lift against ambience's shallower gap overshoots and clips inside the mul —
+    # and a clipped SFX is spectrally denser than the one that was cued, so it masks harder.
+    impact = bytearray(tone(300, 1000))
+    impact[:2 * 24] = (20000).to_bytes(2, "little", signed=True) * 24
+    hot = p.level_bed(bytes(impact), p.EVENT_RMS, p.EVENT_DUCK_GAP)
+    assert audioop.max(hot, 2) < 32767, "the lift must not clip the event"
+    assert audioop.max(hot, 2) <= p.BED_CEILING, "an event needs headroom at ITS gap gain, not ambience's"
+
+    # an event overlapping speech ducks BELOW ambience — it masks harder at equal gain
+    speech_only = [True] * 300
+    ev = p.duck_track(events_layer, speech_only, p.EVENT_DUCK_UNDER, p.EVENT_DUCK_GAP)
+    amb = p.duck_track(ambience_layer, speech_only)
+    assert p.EVENT_DUCK_UNDER * p.EVENT_RMS <= p.DUCK_UNDER * p.BED_RMS * 1.2, \
+        "a spectrally denser event must not sit above ambience under speech"
     assert audioop.max(audioop.add(ev, amb, 2), 2) <= 32767
+
+    # ...and it is nudged into a nearby gap rather than buried under the line
+    gapped = [True] * 50 + [False] * 20 + [True] * 50
+    assert p.snap_to_gap(0, gapped) == 50 * p.ENV_BLOCK, "an event in speech should move to the gap"
+    assert p.snap_to_gap(60 * p.ENV_BLOCK, gapped) == 60 * p.ENV_BLOCK, "already in a gap: don't move"
+    assert p.snap_to_gap(0, [True] * 200) == 0, "no gap within reach: stay put and duck instead"
 
     # a partial order must not drop lines; an omitted line keeps the place it followed
     order = p.apply_order(

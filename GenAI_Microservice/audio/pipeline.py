@@ -101,15 +101,23 @@ FADE_MAX_FRACTION = 0.15  # never ramp more than this much of a short piece
 
 # A duck that jumps straight between the two gains clicks at every line boundary,
 # so the envelope is rate-limited like a real ducker: dip fast, recover gently.
-DUCK_ATTACK_MS = 40
-DUCK_RELEASE_MS = 160
-ENV_BLOCK_MS = 5  # envelope resolution
+DUCK_ATTACK_MS = 80
+DUCK_RELEASE_MS = 250
+# ...but a ramp that only *starts* at the first syllable leaves that syllable buried under
+# an un-ducked bed. The envelope is dilated forward by the attack time so the dip lands
+# already-complete on the word, the way a real ducker's lookahead does.
+DUCK_LOOKAHEAD_MS = DUCK_ATTACK_MS
+ENV_BLOCK_MS = 20  # speech-activity + envelope resolution
+SPEECH_GATE = 400  # RMS above which a block counts as speech (~-38 dBFS)
 EDGE_FADE_MS = 4  # de-click the start/end of each rendered line
 
 EVENT_RMS = 12_000  # discrete SFX sit above the ambience bed so they read as events
-# Events are only lightly ducked: a crash under the line describing it has to be heard,
-# which is the whole reason it was cued. Ambience is what gets pushed out of the way.
-EVENT_DUCK_UNDER, EVENT_DUCK_GAP = 0.55, 1.0
+# An event is spectrally denser than ambience, so it masks speech harder at the same gain.
+# It ducks BELOW ambience when it overlaps a word (0.035 * EVENT_RMS ~= 0.06 * BED_RMS),
+# and plays at full level in gaps — where snapping tries to put it in the first place.
+EVENT_DUCK_UNDER, EVENT_DUCK_GAP = 0.035, 1.0
+EVENT_SNAP_S = 1.5  # nudge an event this far to land in a silence gap
+EVENT_SNAP_MIN_GAP_S = 0.15  # ...but only into a gap at least this long
 CROSSFADE_S = 1.5  # overlap between one scene's ambience and the next
 
 SFX_MODEL = "eleven_text_to_sound_v2"  # the only model that supports loop=true
@@ -799,17 +807,22 @@ def normalize(pcm: bytes, target: int = SPEECH_PEAK, max_gain: float = 8.0) -> b
     return audioop.mul(pcm, 2, min(max_gain, target / peak))
 
 
-def level_bed(pcm: bytes, target: int = BED_RMS) -> bytes:
+def level_bed(pcm: bytes, target: int = BED_RMS, gap: float = DUCK_GAP) -> bytes:
     """Level a bed by RMS so its *perceived* loudness is predictable.
 
     Peak normalising ambience is wrong: a single transient (a brake screech, a
     thunderclap) pins the peak and leaves the bed inaudible. Generated beds often
     arrive already peaking at full scale, so the clip guard is measured against the
     loudest the bed can get *after* ducking — otherwise it blocks the lift entirely.
+
+    `gap` is the loudest gain this layer will later be ducked at, and must match the
+    one it is actually played at: events run at EVENT_DUCK_GAP (1.0), so sizing them
+    against ambience's 0.45 lets the lift clip inside audioop.mul — and a clipped SFX
+    is spectrally denser than the one that was cued, so it masks speech harder.
     """
     rms = audioop.rms(pcm, 2) or 1
     peak = audioop.max(pcm, 2) or 1
-    return audioop.mul(pcm, 2, min(BED_MAX_GAIN, target / rms, BED_CEILING / (peak * DUCK_GAP)))
+    return audioop.mul(pcm, 2, min(BED_MAX_GAIN, target / rms, BED_CEILING / (peak * gap), 32_000 / peak))
 
 
 def _mix_into(track: bytearray, pcm: bytes, offset: int) -> None:
@@ -820,7 +833,29 @@ def _mix_into(track: bytearray, pcm: bytes, offset: int) -> None:
         track[offset : offset + len(pcm)] = audioop.add(bytes(track[offset : offset + len(pcm)]), pcm, 2)
 
 
-def build_background(cues: list[dict], anchors: dict[str, int], total: int) -> tuple[bytes, bytes]:
+def snap_to_gap(offset: int, envelope: list[bool], reach_s: float = EVENT_SNAP_S) -> int:
+    """Nudge a foreground event to the nearest silence gap, if one is close enough.
+
+    A landslide or an impact masks speech far more than ambience does, so it is better
+    heard in a gap than ducked into inaudibility under the line it belongs to.
+    """
+    if not envelope:
+        return offset
+    here = offset // ENV_BLOCK
+    if not envelope[min(here, len(envelope) - 1)]:
+        return offset  # already lands in silence
+    need = max(1, int(EVENT_SNAP_MIN_GAP_S * 1000 / ENV_BLOCK_MS))
+    reach = int(reach_s * 1000 / ENV_BLOCK_MS)
+    for step in range(1, reach + 1):
+        for i in (here - step, here + step):  # prefer earlier on a tie: cues lead their line
+            if 0 <= i <= len(envelope) - need and not any(envelope[i : i + need]):
+                return i * ENV_BLOCK
+    return offset
+
+
+def build_background(
+    cues: list[dict], anchors: dict[str, int], total: int, envelope: list[bool] | None = None
+) -> tuple[bytes, bytes]:
     """Stage E — ambience beds crossfaded at their boundaries, plus discrete event SFX.
 
     `anchors` maps line_id -> byte offset of that line's rendered audio, so every cue
@@ -856,52 +891,67 @@ def build_background(cues: list[dict], anchors: dict[str, int], total: int) -> t
         except Exception as exc:
             print(f"[stageE] event {cue['prompt'][:40]!r} failed ({exc}); skipping")
             continue
-        _mix_into(events, edge_fade(level_bed(clip, EVENT_RMS), 20), at(cue))
+        anchored = at(cue)
+        placed = snap_to_gap(anchored, envelope) if envelope else anchored
+        cue["snapped_by"] = round((placed - anchored) / 2 / SR, 2)
+        _mix_into(events, edge_fade(level_bed(clip, EVENT_RMS, EVENT_DUCK_GAP), 20), placed)
 
     return bytes(track), bytes(events)
 
 
 def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
-    """Level a raw bed, tile it to the speech length, then duck it."""
-    total = sum(len(pcm) for pcm, _ in segments)
-    if not bed or not total:
+    """Level a raw bed, tile it to the speech length, then sidechain-duck it."""
+    speech = b"".join(pcm for pcm, _ in segments)
+    if not bed or not speech:
         return b""
     # Level the generated bed FIRST: ambience comes back at wildly different
-    # levels, and ducking a quiet bed by a fixed gain makes it inaudible.
-    return duck_track(segments, level_bed(_fit(bed, total)))
+    # levels, and ducking a quiet bed by a fixed gain makes it inaudible. The detector
+    # runs on the normalised speech, so a quiet render can't slip under the gate and
+    # leave the bed sitting undicked on top of it.
+    return duck_track(level_bed(_fit(bed, len(speech))), speech_envelope(normalize(speech)))
+
+
+ENV_BLOCK = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)  # envelope block, in bytes
+
+
+def speech_envelope(speech: bytes, gate: int = SPEECH_GATE, lookahead_ms: int = DUCK_LOOKAHEAD_MS) -> list[bool]:
+    """Speech-activity envelope from the rendered dialogue: one flag per 20 ms block.
+
+    Measured off the audio rather than off line boundaries, so pauses *inside* a line —
+    and the silence ElevenLabs leaves at a clip's head and tail — let the bed breathe.
+
+    Each block also claims the next `lookahead_ms` of speech: the duck needs a whole
+    attack to reach depth, so without it every line's first syllable plays against a
+    bed that is still on its way down. Only the leading edge moves; gaps still open
+    the moment speech stops, which is what the release is for.
+    """
+    raw = [audioop.rms(speech[i : i + ENV_BLOCK], 2) > gate for i in range(0, len(speech), ENV_BLOCK)]
+    ahead = max(1, round(lookahead_ms / ENV_BLOCK_MS))
+    return [any(raw[i : i + ahead + 1]) for i in range(len(raw))]
 
 
 def duck_track(
-    segments: list[tuple[bytes, bool]],
-    fitted: bytes,
+    track: bytes,
+    envelope: list[bool],
     under: float = DUCK_UNDER,
     gap: float = DUCK_GAP,
 ) -> bytes:
-    """Duck an already-built, already-levelled full-length background track.
+    """Sidechain-duck a full-length background track against a speech-activity envelope.
 
+    Equivalent to ffmpeg's `sidechaincompress` keyed off the dialogue track: the gain
+    follows the detector, rate-limited by attack/release so it can't pump or thump.
     Returned as its own stem so it can be exported and re-mixed downstream.
     """
-    total = sum(len(pcm) for pcm, _ in segments)
-    if not fitted or not total:
+    if not track or not envelope:
         return b""
-
-    # Per-segment target gains, as (end_byte, gain) boundaries.
-    bounds, pos = [], 0
-    for pcm, is_speech in segments:
-        pos += len(pcm)
-        bounds.append((pos, under if is_speech else gap))
-
-    block = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)
     span = gap - under
     down = span * ENV_BLOCK_MS / DUCK_ATTACK_MS  # max gain change per block
     up = span * ENV_BLOCK_MS / DUCK_RELEASE_MS
-    out, gain, i = [], bounds[0][1], 0
-    for off in range(0, len(fitted), block):
-        while i < len(bounds) - 1 and off >= bounds[i][0]:
-            i += 1
-        target = bounds[i][1]
+    out, gain = [], under if envelope[0] else gap
+    for i in range(0, len(track), ENV_BLOCK):
+        target = under if envelope[min(i // ENV_BLOCK, len(envelope) - 1)] else gap
         gain = min(target, gain + up) if target > gain else max(target, gain - down)
-        out.append(audioop.mul(fitted[off : off + block], 2, gain))
+        out.append(audioop.mul(track[i : i + ENV_BLOCK], 2, gain))
     return _fade(b"".join(out))
 
 
@@ -1020,13 +1070,17 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     anchors = {c["line_id"]: int(c["start"] * SR) * 2 for c in cues}
     total = sum(len(p) for p, _ in segments)
 
+    # [D] speech-activity envelope, measured off the rendered dialogue itself
+    speech = normalize(b"".join(pcm for pcm, _ in segments))
+    envelope = speech_envelope(speech)
+
     # [E] background track
     ambience_raw, events_raw, sound_cues = b"", b"", []
     if music and total:
         try:
             if design.get("cues"):
                 sound_cues = design["cues"]
-                ambience_raw, events_raw = build_background(sound_cues, anchors, total)
+                ambience_raw, events_raw = build_background(sound_cues, anchors, total, envelope)
             else:
                 ambience = scene.get("background") or scene.get("scene_mood") or "quiet room tone"
                 prompt = f"{ambience}. Continuous ambient background loop, steady and unobtrusive, no speech."
@@ -1035,11 +1089,10 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
         except Exception as exc:
             print(f"[stageE] background unavailable ({exc}); rendering speech only")
 
-    # [F] mix — ambience ducks hard under speech, events only lightly
-    speech = normalize(b"".join(pcm for pcm, _ in segments))
-    background = duck_track(segments, ambience_raw) if ambience_raw else b""
+    # [F] mix — both layers sidechained off the same envelope, events ducking deeper
+    background = duck_track(ambience_raw, envelope) if ambience_raw else b""
     if events_raw:
-        ducked_events = duck_track(segments, events_raw, EVENT_DUCK_UNDER, EVENT_DUCK_GAP)
+        ducked_events = duck_track(events_raw, envelope, EVENT_DUCK_UNDER, EVENT_DUCK_GAP)
         background = audioop.add(background, ducked_events, 2) if background else ducked_events
         peak = audioop.max(background, 2)  # audioop.add clips; scale instead of distorting
         if peak > 29_000:
