@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -11,6 +12,7 @@ from .config import Settings
 from .media import make_clip, probe_video, require_media_tools, window_offsets
 from .models import SourceInfo
 from .scoring import RawAnalysis, RawWindow
+from .video_batching import enable_vjepa_batching
 
 LOGGER = logging.getLogger(__name__)
 
@@ -141,6 +143,10 @@ class TribeRuntime:
         from tribev2.demo_utils import TribeModel
         from tribev2.utils import get_hcp_labels, summarize_by_roi
 
+        enable_vjepa_batching(
+            self.settings.video_batch_size,
+            precision=self.settings.video_precision,
+        )
         if self.settings.require_cuda and not torch.cuda.is_available():
             raise RuntimeError("CUDA is required but no CUDA GPU is available")
         if self.settings.device.startswith("cuda") and not torch.cuda.is_available():
@@ -169,9 +175,7 @@ class TribeRuntime:
 
         left = list(get_hcp_labels(mesh="fsaverage5", combine=False, hemi="left"))
         right = list(get_hcp_labels(mesh="fsaverage5", combine=False, hemi="right"))
-        roi_labels = [f"{name}-lh" for name in left] + [
-            f"{name}-rh" for name in right
-        ]
+        roi_labels = [f"{name}-lh" for name in left] + [f"{name}-rh" for name in right]
         self.group_indices = {
             group_name: [
                 index
@@ -214,54 +218,80 @@ class TribeRuntime:
     ) -> RawAnalysis:
         if self.model is None or self.np is None or self.pd is None:
             raise RuntimeError("TRIBE runtime has not been initialized")
-        probe = probe_video(
-            path, max_duration_seconds=self.settings.max_video_seconds
-        )
-        offsets = window_offsets(
-            probe.duration_seconds, self.settings.clip_seconds
-        )
+        probe = probe_video(path, max_duration_seconds=self.settings.max_video_seconds)
+        offsets = window_offsets(probe.duration_seconds, self.settings.clip_seconds)
         windows: list[RawWindow] = []
         total = len(offsets)
         with tempfile.TemporaryDirectory(prefix="tribe-clips-") as directory:
             clip_dir = Path(directory)
+            normalized_path = clip_dir / "normalized.mp4"
+            progress(0, total, "preprocessing_video")
+            preprocessing_started = time.perf_counter()
+            make_clip(
+                path,
+                normalized_path,
+                offset_seconds=0.0,
+                duration_seconds=probe.duration_seconds,
+                fps=self.settings.fps,
+            )
+            preprocessing_seconds = time.perf_counter() - preprocessing_started
+
+            events = self.pd.DataFrame(
+                [
+                    {
+                        "type": "Video",
+                        "filepath": str(normalized_path),
+                        "start": 0.0,
+                        "duration": probe.duration_seconds,
+                        "timeline": "source-video",
+                        "subject": "orpheus-critic",
+                    }
+                ]
+            )
+            progress(0, total, "inferring_video")
+            inference_started = time.perf_counter()
+            predictions, segments = self.model.predict(events=events, verbose=False)
+            inference_seconds = time.perf_counter() - inference_started
+            prediction_matrix = self.np.asarray(predictions, dtype=self.np.float32)
+            if prediction_matrix.ndim != 2 or not prediction_matrix.shape[0]:
+                raise RuntimeError(
+                    "TRIBE returned an invalid prediction matrix with shape "
+                    f"{prediction_matrix.shape}"
+                )
+            if prediction_matrix.shape[0] != len(segments):
+                raise RuntimeError(
+                    "TRIBE returned mismatched predictions and segments: "
+                    f"{prediction_matrix.shape[0]} != {len(segments)}"
+                )
+
+            LOGGER.info(
+                (
+                    "Single-pass inference produced %d timesteps for %.2fs of "
+                    "video (preprocess %.2fs, inference %.2fs)"
+                ),
+                prediction_matrix.shape[0],
+                probe.duration_seconds,
+                preprocessing_seconds,
+                inference_seconds,
+            )
+
             for index, offset in enumerate(offsets):
                 duration = min(
                     self.settings.clip_seconds,
                     max(probe.duration_seconds - offset, 0.1),
                 )
-                clip_path = clip_dir / f"window-{index:02d}.mp4"
-                progress(index, total, f"preprocessing_window_{index + 1}")
-                make_clip(
-                    path,
-                    clip_path,
-                    offset_seconds=offset,
-                    duration_seconds=duration,
-                    fps=self.settings.fps,
+                end = min(offset + duration, probe.duration_seconds)
+                row_indices = _rows_for_window(
+                    segments,
+                    start_seconds=offset,
+                    end_seconds=end,
                 )
-                events = self.pd.DataFrame(
-                    [
-                        {
-                            "type": "Video",
-                            "filepath": str(clip_path),
-                            "start": 0.0,
-                            "duration": duration,
-                            "timeline": f"window-{index}",
-                            "subject": "orpheus-critic",
-                        }
-                    ]
-                )
-                progress(index, total, f"inferring_window_{index + 1}")
-                predictions, _segments = self.model.predict(
-                    events=events, verbose=False
-                )
-                prediction_matrix = self.np.asarray(
-                    predictions, dtype=self.np.float32
-                )
-                if prediction_matrix.ndim != 2 or not prediction_matrix.shape[0]:
+                if not row_indices:
                     raise RuntimeError(
-                        "TRIBE returned an invalid prediction matrix with shape "
-                        f"{prediction_matrix.shape}"
+                        "TRIBE returned no predictions for critic window "
+                        f"{index + 1} ({offset:.3f}s-{end:.3f}s)"
                     )
+                window_matrix = prediction_matrix[row_indices]
                 roi_matrix = self.np.stack(
                     [
                         self.np.asarray(
@@ -272,7 +302,7 @@ class TribeRuntime:
                             ),
                             dtype=self.np.float32,
                         )
-                        for prediction in prediction_matrix
+                        for prediction in window_matrix
                     ],
                     axis=0,
                 )
@@ -284,12 +314,10 @@ class TribeRuntime:
                     RawWindow(
                         index=index,
                         start_seconds=round(offset, 6),
-                        end_seconds=round(
-                            min(offset + duration, probe.duration_seconds), 6
-                        ),
-                        timesteps=int(prediction_matrix.shape[0]),
-                        vertex_mean=float(self.np.mean(prediction_matrix)),
-                        vertex_std=float(self.np.std(prediction_matrix)),
+                        end_seconds=round(end, 6),
+                        timesteps=int(window_matrix.shape[0]),
+                        vertex_mean=float(self.np.mean(window_matrix)),
+                        vertex_std=float(self.np.std(window_matrix)),
                         group_means=group_means,
                     )
                 )
@@ -308,3 +336,19 @@ class TribeRuntime:
 
 def _strip_hemi(roi_name: str) -> str:
     return roi_name.removesuffix("-lh").removesuffix("-rh")
+
+
+def _rows_for_window(
+    segments: list[Any],
+    *,
+    start_seconds: float,
+    end_seconds: float,
+) -> list[int]:
+    """Return prediction rows whose TR segment starts inside a critic window."""
+    epsilon = 1e-6
+    return [
+        index
+        for index, segment in enumerate(segments)
+        if float(segment.start) >= start_seconds - epsilon
+        and float(segment.start) < end_seconds - epsilon
+    ]
