@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=75", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orpheus_character"
+version = "0.1.0"
+description = "Databricks-native character normalization and angle-grid service"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+  "databricks-sdk>=0.52,<1",
+  "fastapi>=0.115,<1",
+  "httpx>=0.28,<1",
+  "openai>=1.109,<3",
+  "opentelemetry-api>=1.27,<2",
+  "Pillow>=11,<13",
+  "pydantic>=2.10,<3",
+  "python-multipart>=0.0.20,<1",
+  "uvicorn[standard]>=0.34,<1",
+]
+
+[project.optional-dependencies]
+app-telemetry = [
+  "opentelemetry-distro>=0.48b0",
+  "opentelemetry-exporter-otlp-proto-grpc>=1.27,<2",
+  "opentelemetry-instrumentation-fastapi>=0.48b0",
+]
+test = [
+  "pytest>=8.3,<9",
+  "pytest-asyncio>=0.25,<1",
+]
+
+[project.scripts]
+generate = "orpheus_character.worker:main"
+bootstrap = "orpheus_character.bootstrap:main"
+reconcile = "orpheus_character.reconcile:main"
+
+[tool.setuptools.packages.find]
+include = ["orpheus_character*"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
+asyncio_mode = "auto"
+markers = [
+  "integration: requires a deployed Databricks workspace and spends OpenAI credit",
+]
