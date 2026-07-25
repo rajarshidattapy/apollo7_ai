@@ -1,22 +1,34 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { CharacterDetail } from "@/components/characters/CharacterDetail";
 import { CharacterLockWizard } from "@/components/characters/CharacterLockWizard";
+import { AuthedImage } from "@/components/characters/AuthedImage";
+import { getCharacterJob } from "@/lib/api";
 import { useSessionCharacters } from "@/lib/mock/use-session-characters";
 import { useSessionProduction } from "@/lib/mock/use-session-production";
 import {
   createDraftCharacter,
+  lastCharacterJobId,
+  localPortraitFrom,
   portraitFrom,
+  publicCastAssetUrls,
+  rememberCharacterJobId,
+  withDurableAssets,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
 
 type Mode = "empty" | "detail" | "session";
 
+/** Known completed Director jobs with assets under /public/cast-assets/{id}/ */
+const PUBLIC_CAST_JOB_FALLBACK = "06f2bf6f-e8fa-441a-b44f-9a3c0264d785";
+
 export function CharacterLibrary() {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { getToken, isSignedIn } = useAuth();
   const { characters, ready, upsert, remove, clearAll } =
     useSessionCharacters();
   const { production } = useSessionProduction();
@@ -27,6 +39,8 @@ export function CharacterLibrary() {
   const [draft, setDraft] = useState<MockCharacter | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(paramId);
   const [blockHydrate, setBlockHydrate] = useState(false);
+  const hydratedJobs = useRef<Set<string>>(new Set());
+  const seededPublic = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (paramId) setSelectedId(paramId);
@@ -40,6 +54,111 @@ export function CharacterLibrary() {
     if (draft || blockHydrate) return;
     setDraft(createDraftCharacter(production?.id ?? null));
   }, [wantsSession, draft, blockHydrate, production?.id]);
+
+  // Open the first cast member when landing on /characters with no selection
+  useEffect(() => {
+    if (!ready || wantsSession || draft || paramId) return;
+    if (selectedId) return;
+    const first = characters[0];
+    if (!first) return;
+    setSelectedId(first.id);
+    router.replace(`/characters?id=${first.id}`);
+  }, [
+    ready,
+    wantsSession,
+    draft,
+    paramId,
+    selectedId,
+    characters,
+    router,
+  ]);
+
+  // Attach public cast-assets (angle grid etc.) when shelf is missing them
+  useEffect(() => {
+    if (!ready) return;
+
+    for (const character of characters) {
+      if (character.assets.angle_grid) continue;
+      if (seededPublic.current.has(character.id)) continue;
+      seededPublic.current.add(character.id);
+
+      const jobId =
+        character.jobId ||
+        lastCharacterJobId() ||
+        PUBLIC_CAST_JOB_FALLBACK;
+
+      void (async () => {
+        try {
+          const probe = await fetch(
+            `/cast-assets/${jobId}/angle_grid.png`,
+            { method: "HEAD" },
+          );
+          if (!probe.ok) {
+            seededPublic.current.delete(character.id);
+            return;
+          }
+          rememberCharacterJobId(jobId);
+          upsert(
+            withDurableAssets(
+              {
+                ...character,
+                jobId: character.jobId ?? jobId,
+                jobStatus: "completed",
+              },
+              publicCastAssetUrls(jobId),
+            ),
+          );
+        } catch {
+          seededPublic.current.delete(character.id);
+        }
+      })();
+    }
+  }, [ready, characters, upsert]);
+
+  // Prefer Backend/Databricks durable URLs when a real job is known
+  useEffect(() => {
+    if (!ready || !isSignedIn) return;
+
+    for (const character of characters) {
+      if (!character.jobId) continue;
+      if (character.assets.angle_grid?.startsWith("/v1/")) continue;
+      if (hydratedJobs.current.has(character.jobId)) continue;
+      hydratedJobs.current.add(character.jobId);
+
+      void (async () => {
+        try {
+          const status = await getCharacterJob(
+            () => getToken(),
+            character.jobId!,
+          );
+          if (!status.assets) return;
+          const assets = {
+            source: status.assets.source?.files_api_url ?? null,
+            normalized: status.assets.normalized?.files_api_url ?? null,
+            angle_grid: status.assets.angle_grid?.files_api_url ?? null,
+          };
+          if (!assets.normalized && !assets.angle_grid) return;
+          rememberCharacterJobId(character.jobId!);
+          upsert(
+            withDurableAssets(
+              {
+                ...character,
+                projectId: status.project_id ?? character.projectId,
+                jobStatus:
+                  status.status === "completed" ||
+                  status.status === "completed_with_warnings"
+                    ? status.status
+                    : character.jobStatus,
+              },
+              assets,
+            ),
+          );
+        } catch {
+          hydratedJobs.current.delete(character.jobId!);
+        }
+      })();
+    }
+  }, [ready, isSignedIn, characters, getToken, upsert]);
 
   const selected = useMemo(() => {
     const id = selectedId;
@@ -101,12 +220,13 @@ export function CharacterLibrary() {
               No locked characters yet.
             </p>
           ) : (
-            <ul className="space-y-1">
+            <ul className="space-y-3">
               {characters.map((c) => {
                 const active = selected?.id === c.id && mode === "detail";
                 const thumb = portraitFrom(c);
+                const localThumb = localPortraitFrom(c);
                 return (
-                  <li key={c.id}>
+                  <li key={c.id} className="space-y-1.5">
                     <button
                       type="button"
                       onClick={() => selectCharacter(c.id)}
@@ -117,10 +237,10 @@ export function CharacterLibrary() {
                       }`}
                     >
                       <span className="h-10 w-10 shrink-0 overflow-hidden border border-line bg-ink">
-                        {thumb ? (
-                          // eslint-disable-next-line @next/next/no-img-element
-                          <img
+                        {thumb || localThumb ? (
+                          <AuthedImage
                             src={thumb}
+                            fallbackSrc={localThumb}
                             alt=""
                             className="h-full w-full object-cover"
                           />
@@ -132,9 +252,28 @@ export function CharacterLibrary() {
                         </span>
                         <span className="mt-1 block truncate font-mono text-[9px] uppercase tracking-[0.12em] text-muted">
                           {c.status} · {c.lockStrength}%
+                          {c.assets.angle_grid ? " · grid" : ""}
                         </span>
                       </span>
                     </button>
+
+                    {c.assets.angle_grid ? (
+                      <button
+                        type="button"
+                        onClick={() => selectCharacter(c.id)}
+                        className="block w-full overflow-hidden border border-line bg-ink text-left"
+                        aria-label={`${c.name} angle grid`}
+                      >
+                        <AuthedImage
+                          src={c.assets.angle_grid}
+                          alt="Angle grid — 8 views"
+                          className="aspect-[2/1] w-full object-contain object-center"
+                        />
+                        <span className="block border-t border-line px-2 py-1 font-mono text-[8px] uppercase tracking-[0.14em] text-muted">
+                          Angle grid · 8 views
+                        </span>
+                      </button>
+                    ) : null}
                   </li>
                 );
               })}

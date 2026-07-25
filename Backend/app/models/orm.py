@@ -107,6 +107,26 @@ class CharacterORM(TimestampMixin, Base):
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class CharacterNormalizationJobORM(TimestampMixin, Base):
+    """Tracks Character microservice jobs and Backend-ingested assets."""
+
+    __tablename__ = "character_normalization_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("projects.id"), index=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(64), default="queued")
+    asset_ids: Mapped[dict] = mapped_column(JSONB, default=dict)
+    character_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("characters.id"), nullable=True
+    )
+    ingested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
 class SceneORM(TimestampMixin, Base):
     __tablename__ = "scenes"
 

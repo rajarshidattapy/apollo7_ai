@@ -9,7 +9,9 @@ async function backendFetch(
   getToken?: GetToken,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
-  if (!headers.has("Content-Type") && init.body) {
+  const isFormData =
+    typeof FormData !== "undefined" && init.body instanceof FormData;
+  if (!headers.has("Content-Type") && init.body && !isFormData) {
     headers.set("Content-Type", "application/json");
   }
 
@@ -78,6 +80,171 @@ export async function getProject(
   const res = await backendFetch(`/v1/projects/${projectId}`, {}, getToken);
   if (!res.ok) throw new Error("Failed to fetch project");
   return res.json();
+}
+
+export type CharacterJobStatusValue =
+  | "queued"
+  | "running"
+  | "completed"
+  | "completed_with_warnings"
+  | "failed"
+  | "cancelled"
+  | "deleted";
+
+export interface CharacterJobAsset {
+  volume_uri: string;
+  files_api_url: string;
+  mime_type: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface CharacterJobAccepted {
+  job_id: string;
+  run_id: number;
+  status: "queued";
+  status_url: string;
+  costs_url: string;
+  idempotent_replay?: boolean;
+}
+
+export interface CharacterJobStatusResponse {
+  job_id: string;
+  run_id: number | null;
+  status: CharacterJobStatusValue;
+  stage: string;
+  created_at: string;
+  updated_at: string;
+  completed_at: string | null;
+  missing_angles: string[];
+  error: { message?: string; code?: string } | null;
+  assets: Record<string, CharacterJobAsset> | null;
+}
+
+export async function createCharacterJob(
+  getToken: GetToken,
+  file: File,
+  projectId: string,
+  idempotencyKey?: string,
+): Promise<CharacterJobAccepted & { project_id?: string }> {
+  const form = new FormData();
+  form.append("image", file, file.name || "character.png");
+  form.append("project_id", projectId);
+  const headers: HeadersInit = {};
+  if (idempotencyKey) {
+    headers["Idempotency-Key"] = idempotencyKey;
+  }
+  const res = await backendFetch(
+    "/v1/character-jobs",
+    { method: "POST", body: form, headers },
+    getToken,
+  );
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || "Failed to start character lock job");
+  }
+  return res.json();
+}
+
+export async function getCharacterJob(
+  getToken: GetToken,
+  jobId: string,
+): Promise<
+  CharacterJobStatusResponse & {
+    project_id?: string;
+    ingested?: boolean;
+    asset_ids?: Record<string, string>;
+    character_id?: string;
+  }
+> {
+  const res = await backendFetch(`/v1/character-jobs/${jobId}`, {}, getToken);
+  if (!res.ok) throw new Error("Failed to fetch character job status");
+  return res.json();
+}
+
+export interface CharacterLockResponse {
+  character: Record<string, unknown>;
+  character_id: string;
+  project_id: string;
+  job_id: string;
+  approved: boolean;
+  assets: Record<string, string>;
+  asset_ids: Record<string, string>;
+}
+
+export async function lockCharacter(
+  getToken: GetToken,
+  projectId: string,
+  body: { job_id: string; name: string; role: string; notes?: string },
+): Promise<CharacterLockResponse> {
+  const res = await backendFetch(
+    `/v1/projects/${projectId}/characters/lock`,
+    { method: "POST", body: JSON.stringify(body) },
+    getToken,
+  );
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || "Failed to lock character");
+  }
+  return res.json();
+}
+
+const CASTING_PROJECT_KEY = "orpheus.castingProjectId";
+
+/** Reuse or create a Backend project for the casting booth. */
+export async function ensureCastingProjectId(
+  getToken: GetToken,
+  preferredProjectId?: string | null,
+): Promise<string> {
+  if (preferredProjectId && looksLikeUuid(preferredProjectId)) {
+    try {
+      await getProject(getToken, preferredProjectId);
+      if (typeof window !== "undefined") {
+        window.localStorage.setItem(CASTING_PROJECT_KEY, preferredProjectId);
+      }
+      return preferredProjectId;
+    } catch {
+      // fall through — mock prod ids are not Backend UUIDs
+    }
+  }
+
+  if (typeof window !== "undefined") {
+    const cached = window.localStorage.getItem(CASTING_PROJECT_KEY);
+    if (cached && looksLikeUuid(cached)) {
+      try {
+        await getProject(getToken, cached);
+        return cached;
+      } catch {
+        window.localStorage.removeItem(CASTING_PROJECT_KEY);
+      }
+    }
+  }
+
+  const project = await createProject(getToken, { title: "Casting booth" });
+  if (typeof window !== "undefined") {
+    window.localStorage.setItem(CASTING_PROJECT_KEY, project.id);
+  }
+  return project.id;
+}
+
+function looksLikeUuid(value: string): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+    value,
+  );
+}
+
+/** Fetch an authenticated asset and return an object URL for img tags. */
+export async function fetchCharacterAssetObjectUrl(
+  getToken: GetToken,
+  filesApiUrl: string,
+): Promise<string> {
+  const path = filesApiUrl.startsWith("http")
+    ? new URL(filesApiUrl).pathname
+    : filesApiUrl;
+  const res = await backendFetch(path, {}, getToken);
+  if (!res.ok) throw new Error("Failed to load character asset");
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
 }
 
 /** @deprecated Legacy GenAI story helper — prefer /v1/projects + sources */

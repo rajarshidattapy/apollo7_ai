@@ -1,8 +1,9 @@
 "use client";
 
 import Link from "next/link";
+import { AuthedImage } from "@/components/characters/AuthedImage";
 import {
-  plateLabel,
+  localPortraitFrom,
   portraitFrom,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
@@ -17,6 +18,7 @@ export function CharacterDetail({
   onRelock: () => void;
 }) {
   const portrait = portraitFrom(character);
+  const localPortrait = localPortraitFrom(character);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 md:px-10">
@@ -26,10 +28,10 @@ export function CharacterDetail({
       <div className="mt-4 flex flex-col gap-8 lg:flex-row">
         <div className="w-full max-w-sm shrink-0">
           <div className="aspect-[3/4] overflow-hidden border border-line bg-charcoal cutout">
-            {portrait ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
+            {portrait || localPortrait ? (
+              <AuthedImage
                 src={portrait}
+                fallbackSrc={localPortrait}
                 alt={character.name}
                 className="h-full w-full object-cover"
               />
@@ -59,8 +61,7 @@ export function CharacterDetail({
             <div>
               <dt className="text-muted">Plates locked</dt>
               <dd className="mt-1 font-display text-3xl normal-case tracking-normal text-paper">
-                {character.plates.filter((p) => p.dataUrl).length}/
-                {character.plates.length}
+                {character.assets.angle_grid ? "Grid ready" : "—"}
               </dd>
             </div>
             <div>
@@ -88,31 +89,47 @@ export function CharacterDetail({
 
           <div className="mt-8">
             <p className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
-              Plate set
+              Director assets
             </p>
-            <ul className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-4">
-              {character.plates.map((p) => (
-                <li key={p.angle} className="border border-line bg-ink">
-                  <div className="aspect-square overflow-hidden bg-charcoal">
-                    {p.dataUrl ? (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={p.dataUrl}
-                        alt={plateLabel(p.angle)}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full items-center justify-center font-mono text-[7px] uppercase text-muted">
-                        —
-                      </div>
-                    )}
-                  </div>
-                  <p className="truncate border-t border-line px-1.5 py-1 font-mono text-[7px] uppercase tracking-[0.1em] text-muted">
-                    {plateLabel(p.angle)}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              <div className="border border-line bg-ink">
+                <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+                  {character.assets.normalized || portrait || localPortrait ? (
+                    <AuthedImage
+                      src={character.assets.normalized ?? portrait}
+                      fallbackSrc={localPortrait}
+                      alt="Normalized"
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center font-mono text-[7px] uppercase text-muted">
+                      —
+                    </div>
+                  )}
+                </div>
+                <p className="border-t border-line px-2 py-1.5 font-mono text-[8px] uppercase tracking-[0.12em] text-muted">
+                  Normalized
+                </p>
+              </div>
+              <div className="border border-line bg-ink">
+                <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+                  {character.assets.angle_grid ? (
+                    <AuthedImage
+                      src={character.assets.angle_grid}
+                      alt="Angle grid"
+                      className="h-full w-full object-contain"
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center px-3 text-center font-mono text-[7px] uppercase tracking-[0.12em] text-muted">
+                      {character.jobId ? "Pulling angle grid…" : "No grid"}
+                    </div>
+                  )}
+                </div>
+                <p className="border-t border-line px-2 py-1.5 font-mono text-[8px] uppercase tracking-[0.12em] text-muted">
+                  Angle grid
+                </p>
+              </div>
+            </div>
           </div>
 
           <div className="mt-10 flex flex-wrap gap-3">

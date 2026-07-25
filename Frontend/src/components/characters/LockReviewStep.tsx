@@ -1,8 +1,8 @@
 "use client";
 
+import { AuthedImage } from "@/components/characters/AuthedImage";
 import {
-  plateLabel,
-  requiredPlatesComplete,
+  canConfirmDirectorLock,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
 
@@ -10,16 +10,22 @@ export function LockReviewStep({
   draft,
   onBack,
   onConfirm,
+  confirming = false,
+  error = null,
 }: {
   draft: MockCharacter;
   onBack: () => void;
   onConfirm: () => void;
+  confirming?: boolean;
+  error?: string | null;
 }) {
-  const canLock =
-    requiredPlatesComplete(draft.plates) && draft.name.trim().length > 0;
+  const canLock = canConfirmDirectorLock(draft) && !confirming;
+  const normalized = draft.assets.normalized;
+  const grid = draft.assets.angle_grid;
+  const source = draft.assets.source ?? draft.sourcePreviewUrl;
 
   return (
-    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+    <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
       <header>
         <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
           Casting booth · Step 03
@@ -28,8 +34,9 @@ export function LockReviewStep({
           Review lock
         </h2>
         <p className="mt-3 text-sm text-muted">
-          Confirm the plates. The Casting Agent will treat this as frozen DNA for{" "}
+          Director locked identity DNA for{" "}
           <span className="text-paper">{draft.name || "this character"}</span>.
+          Confirm the normalized plate and angle grid.
         </p>
       </header>
 
@@ -38,6 +45,7 @@ export function LockReviewStep({
           <p className="font-display text-3xl text-paper">{draft.name}</p>
           <p className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
             {draft.role || "No role set"}
+            {draft.jobId ? ` · job ${draft.jobId.slice(0, 8)}` : ""}
           </p>
         </div>
         <div className="text-right">
@@ -50,41 +58,80 @@ export function LockReviewStep({
         </div>
       </div>
 
-      <ul className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4">
-        {draft.plates.map((p) => (
-          <li
-            key={p.angle}
-            className={`border bg-ink ${
-              p.dataUrl ? "border-line" : "border-dashed border-line/60"
-            }`}
-          >
-            <div className="aspect-square overflow-hidden bg-charcoal">
-              {p.dataUrl ? (
+      <div className="grid gap-4 md:grid-cols-2">
+        <figure className="border border-line bg-ink">
+          <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+            {normalized ? (
+              <AuthedImage
+                src={normalized}
+                alt="Normalized front"
+                className="h-full w-full object-cover"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                Normalized plate pending
+              </div>
+            )}
+          </div>
+          <figcaption className="border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+            Normalized · Director
+          </figcaption>
+        </figure>
+
+        <figure className="border border-line bg-ink">
+          <div className="aspect-[3/4] overflow-hidden bg-charcoal">
+            {grid ? (
+              <AuthedImage
+                src={grid}
+                alt="Angle grid"
+                className="h-full w-full object-contain"
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+                Angle grid pending
+              </div>
+            )}
+          </div>
+          <figcaption className="border-t border-line px-3 py-2 font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
+            Eight-angle grid · Casting Agent
+          </figcaption>
+        </figure>
+      </div>
+
+      {source ? (
+        <figure className="border border-line/60 bg-ink/40">
+          <div className="flex items-center gap-4 p-3">
+            <div className="h-20 w-16 shrink-0 overflow-hidden bg-charcoal">
+              {source.startsWith("data:") ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={p.dataUrl}
-                  alt={plateLabel(p.angle)}
+                  src={source}
+                  alt="Source still"
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <div className="flex h-full items-center justify-center px-2 text-center font-mono text-[8px] uppercase tracking-[0.12em] text-muted">
-                  {p.required ? "Missing" : "Optional"}
-                </div>
+                <AuthedImage
+                  src={source}
+                  alt="Source still"
+                  className="h-full w-full object-cover"
+                />
               )}
             </div>
-            <p className="border-t border-line px-2 py-1.5 font-mono text-[8px] uppercase tracking-[0.14em] text-muted">
-              {plateLabel(p.angle)}
-              {p.source ? ` · ${p.source}` : ""}
-            </p>
-          </li>
-        ))}
-      </ul>
+            <figcaption className="font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+              Source still retained for continuity
+            </figcaption>
+          </div>
+        </figure>
+      ) : null}
+
+      {error ? <p className="text-sm text-red-300">{error}</p> : null}
 
       <div className="flex flex-wrap gap-3">
         <button
           type="button"
           onClick={onBack}
-          className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper"
+          disabled={confirming}
+          className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper disabled:opacity-40"
         >
           Back
         </button>
@@ -94,7 +141,7 @@ export function LockReviewStep({
           onClick={onConfirm}
           className="border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
         >
-          Confirm character lock
+          {confirming ? "Persisting lock…" : "Confirm character lock"}
         </button>
       </div>
     </div>

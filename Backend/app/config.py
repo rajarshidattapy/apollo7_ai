@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     media_service_token: str | None = None
     media_webhook_secret: str = "dev-webhook-secret"
 
+    # Character Normalization microservice (local :8003 or Databricks App URL)
+    character_service_base_url: str = "http://localhost:8003"
+    character_service_token: str | None = None
+    character_service_timeout_seconds: float = 60.0
+
     director_min_score: float = 7.5
     max_scene_revisions: int = 2
     agent_timeout_seconds: int = 120
@@ -83,7 +88,13 @@ class Settings(BaseSettings):
     # Clock skew tolerance for JWT nbf/exp checks (ms).
     clerk_clock_skew_ms: int = 5000
 
-    @field_validator("clerk_secret_key", "clerk_jwt_key", mode="before")
+    @field_validator(
+        "clerk_secret_key",
+        "clerk_jwt_key",
+        "character_service_token",
+        "media_service_token",
+        mode="before",
+    )
     @classmethod
     def _empty_str_to_none(cls, value: object) -> object:
         if isinstance(value, str) and not value.strip():

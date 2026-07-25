@@ -287,6 +287,42 @@ Backend/
 Use `Frontend/src/lib/api.ts` helpers (`createProject`, `fetchBackendMe`) which attach the Bearer token from Clerk `getToken()`.
 ---
 
+## Integrating with Character microservice
+
+### Databricks App (recommended)
+
+```bash
+CHARACTER_SERVICE_BASE_URL=https://orpheus-character-dev-7474659656753739.aws.databricksapps.com
+CHARACTER_SERVICE_TOKEN=<databricks_oauth_or_pat>
+CHARACTER_SERVICE_TIMEOUT_SECONDS=120
+```
+
+Obtain a token via `databricks auth login` / CLI (`DATABRICKS_TOKEN`). OpenAI keys live in the App secret scope — no local `:8003` or `OPENAI_API_KEY` needed.
+
+**Persistence:** `POST /v1/character-jobs` requires form field `project_id`. On completed status poll, Backend downloads assets into object storage + `media_assets`, tracked in `character_normalization_jobs`. Confirm with `POST /v1/projects/{id}/characters/lock` to create an approved `characters` row. Serve files via `GET /v1/projects/{id}/media-assets/{asset_id}`.
+
+### Local `:8003` (optional)
+
+```bash
+cd GenAI_Microservice/character
+cp .env.example .env   # set OPENAI_API_KEY, APP_ENV=local, empty CHARACTER_GENERATION_JOB_ID
+python -m venv .venv && .venv/bin/pip install -e ".[test]"
+.venv/bin/uvicorn orpheus_character.api:app --env-file .env --reload --port 8003
+```
+
+```bash
+CHARACTER_SERVICE_BASE_URL=http://localhost:8003
+CHARACTER_SERVICE_TOKEN=   # empty for local
+```
+
+Frontend (signed in) calls:
+
+- `POST /v1/character-jobs` (multipart `image`)
+- `GET /v1/character-jobs/{job_id}`
+- `GET /v1/character-jobs/{job_id}/assets/{source|normalized|angle_grid}`
+
+Clerk Bearer required. Backend proxies to the microservice and rewrites asset URLs.
+
 ## Integrating with Media / GenAI (`:8001`)
 
 Backend config:

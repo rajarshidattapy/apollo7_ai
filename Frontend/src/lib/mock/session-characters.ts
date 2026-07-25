@@ -9,7 +9,7 @@ export type PlateAngle =
   | "expression"
   | "mapper";
 
-export type PlateSource = "upload" | "camera" | null;
+export type PlateSource = "upload" | "camera" | "director" | null;
 
 export interface CharacterPlate {
   angle: PlateAngle;
@@ -19,6 +19,21 @@ export interface CharacterPlate {
 }
 
 export type CharacterStatus = "draft" | "locking" | "locked";
+
+export type CharacterJobStatus =
+  | "idle"
+  | "queued"
+  | "running"
+  | "completed"
+  | "completed_with_warnings"
+  | "failed"
+  | "cancelled";
+
+export interface CharacterJobAssets {
+  source?: string | null;
+  normalized?: string | null;
+  angle_grid?: string | null;
+}
 
 export interface MockCharacter {
   id: string;
@@ -30,6 +45,13 @@ export interface MockCharacter {
   lockStrength: number;
   createdAt: string;
   projectId: string | null;
+  /** Character microservice job id */
+  jobId: string | null;
+  jobStatus: CharacterJobStatus;
+  /** Browser-facing asset URLs (Backend-proxied or data URLs) */
+  assets: CharacterJobAssets;
+  /** Local preview of the uploaded source before job completes */
+  sourcePreviewUrl: string | null;
 }
 
 export interface CharacterShelf {
@@ -114,11 +136,94 @@ export function requiredPlatesComplete(plates: CharacterPlate[]): boolean {
   return plates.filter((p) => p.required).every((p) => Boolean(p.dataUrl));
 }
 
+/** Local data/blob portraits that render without Clerk (cast sidebar thumbs). */
+export function localPortraitFrom(character: MockCharacter): string | null {
+  const candidates = [
+    character.sourcePreviewUrl,
+    character.plates.find((p) => p.angle === "front" && p.dataUrl)?.dataUrl,
+    character.plates.find((p) => p.dataUrl)?.dataUrl,
+    character.assets.normalized,
+    character.assets.source,
+  ];
+  for (const src of candidates) {
+    if (!src) continue;
+    if (src.startsWith("data:") || src.startsWith("blob:")) return src;
+  }
+  return null;
+}
+
 export function portraitFrom(character: MockCharacter): string | null {
   return (
+    character.assets.normalized ??
+    character.assets.source ??
+    localPortraitFrom(character) ??
+    character.sourcePreviewUrl ??
     character.plates.find((p) => p.angle === "front" && p.dataUrl)?.dataUrl ??
     character.plates.find((p) => p.dataUrl)?.dataUrl ??
     null
+  );
+}
+
+/** Public static cast assets (copied under Frontend/public/cast-assets/{jobId}/). */
+export function publicCastAssetUrls(jobId: string): CharacterJobAssets {
+  const base = `/cast-assets/${jobId}`;
+  return {
+    source: `${base}/source.png`,
+    normalized: `${base}/normalized.png`,
+    angle_grid: `${base}/angle_grid.png`,
+  };
+}
+
+const LAST_JOB_KEY = "orpheus.lastCharacterJobId";
+
+export function rememberCharacterJobId(jobId: string): void {
+  if (typeof window === "undefined" || !jobId) return;
+  window.localStorage.setItem(LAST_JOB_KEY, jobId);
+}
+
+export function lastCharacterJobId(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.localStorage.getItem(LAST_JOB_KEY);
+}
+
+/** Merge Director asset URLs onto a shelf character (e.g. after job hydrate). */
+export function withDurableAssets(
+  character: MockCharacter,
+  assets: CharacterJobAssets,
+): MockCharacter {
+  const merged = {
+    source: assets.source ?? character.assets.source,
+    normalized: assets.normalized ?? character.assets.normalized,
+    angle_grid: assets.angle_grid ?? character.assets.angle_grid,
+  };
+  const normalized = merged.normalized ?? null;
+  const plates = character.plates.map((p) => {
+    if (p.angle === "front" && normalized) {
+      return { ...p, dataUrl: normalized, source: "director" as const };
+    }
+    return p;
+  });
+  return {
+    ...character,
+    assets: merged,
+    plates,
+    lockStrength: merged.angle_grid ? 100 : character.lockStrength,
+  };
+}
+
+export function characterJobComplete(character: MockCharacter): boolean {
+  return (
+    character.jobStatus === "completed" ||
+    character.jobStatus === "completed_with_warnings"
+  );
+}
+
+export function canConfirmDirectorLock(character: MockCharacter): boolean {
+  return (
+    character.name.trim().length > 0 &&
+    characterJobComplete(character) &&
+    Boolean(character.assets.normalized) &&
+    Boolean(character.assets.angle_grid)
   );
 }
 
@@ -127,7 +232,16 @@ function readShelf(): CharacterShelf {
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
     if (!raw) return { characters: [] };
-    return JSON.parse(raw) as CharacterShelf;
+    const parsed = JSON.parse(raw) as CharacterShelf;
+    return {
+      characters: (parsed.characters ?? []).map((c) => ({
+        ...c,
+        jobId: c.jobId ?? null,
+        jobStatus: c.jobStatus ?? "idle",
+        assets: c.assets ?? {},
+        sourcePreviewUrl: c.sourcePreviewUrl ?? null,
+      })),
+    };
   } catch {
     return { characters: [] };
   }
@@ -182,6 +296,10 @@ export function createDraftCharacter(
     lockStrength: 0,
     createdAt: new Date().toISOString(),
     projectId,
+    jobId: null,
+    jobStatus: "idle",
+    assets: {},
+    sourcePreviewUrl: null,
   };
 }
 
@@ -217,6 +335,17 @@ export function clearPlate(
 }
 
 export function confirmLock(character: MockCharacter): MockCharacter | null {
+  // AI-first lock: normalized asset from Director job
+  if (canConfirmDirectorLock(character)) {
+    return {
+      ...character,
+      name: character.name.trim(),
+      role: character.role.trim(),
+      status: "locked",
+      lockStrength: 100,
+    };
+  }
+  // Legacy manual plates path
   if (!requiredPlatesComplete(character.plates)) return null;
   if (!character.name.trim()) return null;
   return {
@@ -225,6 +354,64 @@ export function confirmLock(character: MockCharacter): MockCharacter | null {
     role: character.role.trim(),
     status: "locked",
     lockStrength: 100,
+  };
+}
+
+export function withSourcePreview(
+  character: MockCharacter,
+  previewUrl: string,
+): MockCharacter {
+  const plates = character.plates.map((p) =>
+    p.angle === "front"
+      ? { ...p, dataUrl: previewUrl, source: "upload" as const }
+      : p,
+  );
+  return {
+    ...character,
+    sourcePreviewUrl: previewUrl,
+    status: "locking",
+    plates,
+    lockStrength: computeLockStrength(plates),
+    jobId: null,
+    jobStatus: "idle",
+    assets: {},
+  };
+}
+
+export function withCharacterJob(
+  character: MockCharacter,
+  jobId: string,
+  jobStatus: CharacterJobStatus,
+): MockCharacter {
+  return {
+    ...character,
+    status: "locking",
+    jobId,
+    jobStatus,
+  };
+}
+
+export function withCharacterJobResult(
+  character: MockCharacter,
+  jobStatus: CharacterJobStatus,
+  assets: CharacterJobAssets,
+): MockCharacter {
+  const normalized = assets.normalized ?? null;
+  const plates = character.plates.map((p) => {
+    if (p.angle === "front" && normalized) {
+      return { ...p, dataUrl: normalized, source: "director" as const };
+    }
+    return p;
+  });
+  const complete =
+    jobStatus === "completed" || jobStatus === "completed_with_warnings";
+  return {
+    ...character,
+    status: complete ? "locking" : character.status,
+    jobStatus,
+    assets,
+    plates,
+    lockStrength: complete ? 100 : computeLockStrength(plates),
   };
 }
 

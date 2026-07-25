@@ -1,13 +1,16 @@
 from uuid import UUID
 
 from fastapi import APIRouter, Depends
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.database import get_db
 from app.core.errors import AppError
+from app.core.security import get_current_user_id
 from app.dependencies import get_project_for_user
-from app.models.orm import ProjectORM
-from app.schemas.requests import CharacterCastRequest
+from app.models.orm import CharacterNormalizationJobORM, CharacterORM, ProjectORM
+from app.schemas.requests import CharacterCastRequest, CharacterLockRequest
+from app.services.character_persist_service import character_persist_service
 
 router = APIRouter(prefix="/v1/projects/{project_id}/characters", tags=["characters"])
 
@@ -24,15 +27,35 @@ async def extract_characters(
     )
 
 
+@router.post("/lock")
+async def lock_character(
+    data: CharacterLockRequest,
+    project: ProjectORM = Depends(get_project_for_user),
+    user_id: str = Depends(get_current_user_id),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    job = await session.get(CharacterNormalizationJobORM, data.job_id)
+    if (
+        job is None
+        or job.owner_id != user_id
+        or job.project_id != project.id
+    ):
+        raise AppError(code="JOB_NOT_FOUND", message="Character job not found.", status_code=404)
+
+    return await character_persist_service.lock_character(
+        session,
+        job=job,
+        name=data.name,
+        role=data.role,
+        notes=data.notes,
+    )
+
+
 @router.get("")
 async def list_characters(
     project: ProjectORM = Depends(get_project_for_user),
     session: AsyncSession = Depends(get_db),
 ) -> list[dict]:
-    from sqlalchemy import select
-
-    from app.models.orm import CharacterORM
-
     result = await session.execute(
         select(CharacterORM).where(
             CharacterORM.project_id == project.id,
@@ -48,10 +71,8 @@ async def get_character(
     project: ProjectORM = Depends(get_project_for_user),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    from app.models.orm import CharacterORM
-
     character = await session.get(CharacterORM, character_id)
-    if not character or character.project_id != project.id:
+    if not character or character.project_id != project.id or character.deleted_at is not None:
         raise AppError(code="CHARACTER_NOT_FOUND", message="Character not found.", status_code=404)
     return character.payload
 
