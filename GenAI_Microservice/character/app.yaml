@@ -1,0 +1,27 @@
+command:
+  - opentelemetry-instrument
+  - uvicorn
+  - orpheus_character.api:app
+  - --host
+  - 0.0.0.0
+  - --port
+  - "8000"
+env:
+  - name: APP_ENV
+    value: production
+  - name: CHARACTER_GENERATION_JOB_ID
+    valueFrom: character-generation-job
+  - name: CHARACTER_VOLUME_PATH
+    valueFrom: character-assets
+  - name: DATABRICKS_WAREHOUSE_ID
+    valueFrom: analytics-warehouse
+  - name: OPENAI_API_KEY
+    valueFrom: openai-api-key
+  - name: WORKER_PROXY_TOKEN
+    valueFrom: worker-proxy-token
+  - name: OPENAI_IMAGE_MODEL
+    value: gpt-image-2-2026-04-21
+  - name: CHARACTER_PROMPT_VERSION
+    value: character-v1
+  - name: OTEL_TRACES_SAMPLER
+    value: always_on
