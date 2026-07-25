@@ -182,6 +182,12 @@ def test_create_idempotent_poll_complete_and_delete(tmp_path: Path) -> None:
         assert source_link["files_api_url"].startswith(
             "https://workspace.example.com/api/2.0/fs/files/"
         )
+        assert source_link["service_api_url"].endswith(
+            f"/v1/character-jobs/{accepted['job_id']}/assets/source"
+        )
+        service_asset = client.get(source_link["service_api_url"])
+        assert service_asset.status_code == 200
+        assert service_asset.content == paths.source.read_bytes()
 
         cost_response = client.get(accepted["costs_url"])
         assert cost_response.json()["summary"]["openai_estimated_usd"] == 0.32

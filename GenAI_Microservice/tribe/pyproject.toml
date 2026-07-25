@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "orpheus-tribe-critic"
+version = "0.1.0"
+description = "RunPod-hosted TRIBE v2 neural engagement critic for OrpheusAI"
+readme = "README.md"
+requires-python = ">=3.11,<3.13"
+license = {text = "Proprietary service code; TRIBE weights are CC-BY-NC-4.0"}
+dependencies = [
+    "fastapi>=0.115,<1",
+    "httpx>=0.28,<1",
+    "numpy==2.2.6",
+    "pandas>=2.2,<3",
+    "pydantic>=2.10,<3",
+    "python-multipart>=0.0.20,<1",
+    "uvicorn[standard]>=0.34,<1",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest>=8.3,<10",
+    "ruff>=0.9,<1",
+]
+
+[project.scripts]
+tribe-critic = "tribe_service.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 88
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

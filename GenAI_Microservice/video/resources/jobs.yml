@@ -1,0 +1,260 @@
+resources:
+  jobs:
+    video_preprocessing:
+      name: "[${bundle.target}] Orpheus video preprocessing"
+      description: Validate, enrich, snapshot characters, and generate scene anchors.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 2
+      timeout_seconds: 7200
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure: ${var.alert_emails}
+        no_alert_for_skipped_runs: true
+      tags:
+        service: orpheus-video
+        stage: preprocessing
+        environment: ${bundle.target}
+      parameters:
+        - name: job_id
+          default: ""
+        - name: operation
+          default: preprocess
+        - name: scene_id
+          default: ""
+        - name: asset_id
+          default: ""
+        - name: revision_request
+          default: ""
+      tasks:
+        - task_key: preprocess
+          environment_key: video_environment
+          timeout_seconds: 7200
+          max_retries: 0
+          python_wheel_task:
+            package_name: orpheus_video
+            entry_point: video-preprocess
+            parameters:
+              - --job-id
+              - "{{job.parameters.job_id}}"
+              - --operation
+              - "{{job.parameters.operation}}"
+              - --scene-id
+              - "{{job.parameters.scene_id}}"
+              - --asset-id
+              - "{{job.parameters.asset_id}}"
+              - --revision-request
+              - "{{job.parameters.revision_request}}"
+              - --volume-root
+              - /Volumes/${var.catalog_name}/${resources.schemas.video_schema.name}/${resources.volumes.video_assets.name}
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_generation_events
+              - --character-service-url
+              - ${var.character_service_url}
+              - --character-service-app-name
+              - ${var.character_app_name}
+              - --provider-proxy-url
+              - ${var.provider_proxy_url}
+              - --provider-proxy-app-name
+              - ${var.provider_proxy_app_name}
+              - --secret-scope
+              - ${resources.secret_scopes.video_secrets.name}
+              - --worker-token-key
+              - worker_proxy_token
+      environments:
+        - environment_key: video_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    video_scene_generation:
+      name: "[${bundle.target}] Orpheus approved scene video"
+      description: Generate Veo clips, run critic, and publish one scene.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 4
+      timeout_seconds: 10800
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure: ${var.alert_emails}
+        no_alert_for_skipped_runs: true
+      tags:
+        service: orpheus-video
+        stage: scene-video
+        environment: ${bundle.target}
+      parameters:
+        - name: job_id
+          default: ""
+        - name: scene_id
+          default: ""
+        - name: manual_instruction
+          default: ""
+      tasks:
+        - task_key: generate_scene
+          environment_key: video_environment
+          timeout_seconds: 10800
+          max_retries: 0
+          python_wheel_task:
+            package_name: orpheus_video
+            entry_point: video-scene
+            parameters:
+              - --job-id
+              - "{{job.parameters.job_id}}"
+              - --scene-id
+              - "{{job.parameters.scene_id}}"
+              - --manual-instruction
+              - "{{job.parameters.manual_instruction}}"
+              - --volume-root
+              - /Volumes/${var.catalog_name}/${resources.schemas.video_schema.name}/${resources.volumes.video_assets.name}
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_generation_events
+              - --character-service-url
+              - ${var.character_service_url}
+              - --character-service-app-name
+              - ${var.character_app_name}
+              - --provider-proxy-url
+              - ${var.provider_proxy_url}
+              - --provider-proxy-app-name
+              - ${var.provider_proxy_app_name}
+              - --secret-scope
+              - ${resources.secret_scopes.video_secrets.name}
+              - --worker-token-key
+              - worker_proxy_token
+              - --assembly-job-id
+              - ${resources.jobs.video_project_assembly.id}
+      environments:
+        - environment_key: video_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    video_project_assembly:
+      name: "[${bundle.target}] Orpheus project video assembly"
+      description: Assemble critic-approved scene MP4s and write final manifest.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 2
+      timeout_seconds: 3600
+      queue:
+        enabled: true
+      tags:
+        service: orpheus-video
+        stage: assembly
+        environment: ${bundle.target}
+      parameters:
+        - name: job_id
+          default: ""
+      tasks:
+        - task_key: assemble_project
+          environment_key: video_environment
+          timeout_seconds: 3600
+          max_retries: 1
+          min_retry_interval_millis: 30000
+          python_wheel_task:
+            package_name: orpheus_video
+            entry_point: video-assemble
+            parameters:
+              - --job-id
+              - "{{job.parameters.job_id}}"
+              - --volume-root
+              - /Volumes/${var.catalog_name}/${resources.schemas.video_schema.name}/${resources.volumes.video_assets.name}
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_generation_events
+              - --character-service-url
+              - ${var.character_service_url}
+              - --character-service-app-name
+              - ${var.character_app_name}
+              - --provider-proxy-url
+              - ${var.provider_proxy_url}
+              - --provider-proxy-app-name
+              - ${var.provider_proxy_app_name}
+              - --secret-scope
+              - ${resources.secret_scopes.video_secrets.name}
+              - --worker-token-key
+              - worker_proxy_token
+      environments:
+        - environment_key: video_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    video_schema_bootstrap:
+      name: "[${bundle.target}] Orpheus video schema bootstrap"
+      description: Create idempotent workflow, event, idempotency, and cost tables.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: bootstrap
+          environment_key: video_environment
+          timeout_seconds: 900
+          max_retries: 0
+          python_wheel_task:
+            package_name: orpheus_video
+            entry_point: video-bootstrap
+            parameters:
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_generation_events
+              - --idempotency-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_idempotency
+              - --costs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_databricks_costs
+              - --app-principal
+              - ${var.app_service_principal_name}
+      environments:
+        - environment_key: video_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    video_cost_reconciliation:
+      name: "[${bundle.target}] Orpheus video cost reconciliation"
+      description: Reconcile Lakeflow runs against Databricks billing exports.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 * * * ?"
+        timezone_id: UTC
+        pause_status: ${var.reconciliation_pause_status}
+      email_notifications:
+        on_failure: ${var.alert_emails}
+        no_alert_for_skipped_runs: true
+      tasks:
+        - task_key: reconcile_costs
+          environment_key: video_environment
+          timeout_seconds: 900
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          python_wheel_task:
+            package_name: orpheus_video
+            entry_point: video-reconcile
+            parameters:
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_generation_events
+              - --costs-table
+              - ${var.catalog_name}.${resources.schemas.video_schema.name}.video_databricks_costs
+              - --volume-root
+              - /Volumes/${var.catalog_name}/${resources.schemas.video_schema.name}/${resources.volumes.video_assets.name}
+      environments:
+        - environment_key: video_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
