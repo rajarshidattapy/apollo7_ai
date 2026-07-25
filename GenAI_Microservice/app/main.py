@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.models import HealthResponse, utc_now_iso
-from app.routers import generation, scenes
+from app.routers import generation
 
 app = FastAPI(
     title=settings.app_name,
@@ -24,7 +24,10 @@ app.add_middleware(
 )
 
 app.include_router(generation.router)
-app.include_router(scenes.router)
+if settings.enable_legacy_scene_api:
+    from app.routers import scenes
+
+    app.include_router(scenes.router, deprecated=True)
 
 
 @app.get("/health", response_model=HealthResponse)

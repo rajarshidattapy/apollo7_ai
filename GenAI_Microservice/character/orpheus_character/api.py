@@ -19,10 +19,11 @@ from fastapi import (
     Header,
     HTTPException,
     Request,
+    Response,
     UploadFile,
     status,
 )
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from opentelemetry import trace
 
 from . import __version__
@@ -694,6 +695,9 @@ def create_app(
                 assets[name] = AssetLink(
                     **metadata,
                     files_api_url=files_api_url,
+                    service_api_url=(
+                        f"/v1/character-jobs/{job_id}/assets/{name}"
+                    ),
                 )
 
         response = JobStatusResponse(
@@ -738,12 +742,7 @@ def create_app(
         )
 
     @application.get("/v1/character-jobs/{job_id}/assets/{asset_name}")
-    async def get_local_asset(job_id: str, asset_name: str) -> FileResponse:
-        if not local_execution_enabled():
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Local asset route is unavailable",
-            )
+    async def get_local_asset(job_id: str, asset_name: str) -> Response:
         response, _ = await load_status(job_id)
         if response.status not in {"completed", "completed_with_warnings"}:
             raise HTTPException(
@@ -762,12 +761,22 @@ def create_app(
             "angle_grid": paths.grid,
         }
         path = local_assets.get(asset_name)
-        if path is None or not path.is_file():
+        if path is None or not await asyncio.to_thread(
+            volume_store.is_file, path
+        ):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Asset not found",
             )
-        return FileResponse(path, media_type="image/png", filename=path.name)
+        value = await asyncio.to_thread(volume_store.read_bytes, path)
+        return Response(
+            value,
+            media_type="image/png",
+            headers={
+                "Content-Disposition": f'inline; filename="{path.name}"',
+                "Cache-Control": "private, max-age=3600, immutable",
+            },
+        )
 
     @application.delete(
         "/v1/character-jobs/{job_id}",

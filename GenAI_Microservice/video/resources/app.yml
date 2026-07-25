@@ -1,0 +1,62 @@
+resources:
+  apps:
+    video_app:
+      name: ${var.app_name}
+      description: Trusted backend API for scene approval and video generation.
+      source_code_path: ..
+      compute_size: MEDIUM
+      permissions:
+        - service_principal_name: ${var.trusted_backend_service_principal_name}
+          level: CAN_USE
+        - service_principal_name: ${var.worker_service_principal_name}
+          level: CAN_USE
+      resources:
+        - name: video-preprocessing-job
+          description: Project normalization and scene anchor generation.
+          job:
+            id: ${resources.jobs.video_preprocessing.id}
+            permission: CAN_MANAGE_RUN
+        - name: video-scene-job
+          description: Approved scene video generation and critic loop.
+          job:
+            id: ${resources.jobs.video_scene_generation.id}
+            permission: CAN_MANAGE_RUN
+        - name: video-assembly-job
+          description: Final project video assembly.
+          job:
+            id: ${resources.jobs.video_project_assembly.id}
+            permission: CAN_MANAGE_RUN
+        - name: video-assets
+          description: Governed video workflow assets.
+          uc_securable:
+            securable_type: VOLUME
+            securable_full_name: ${var.catalog_name}.${resources.schemas.video_schema.name}.${resources.volumes.video_assets.name}
+            permission: WRITE_VOLUME
+        - name: analytics-warehouse
+          description: Existing warehouse for workflow observability.
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
+        - name: character-service
+          description: Character authority used for completed reference assets.
+          app:
+            name: ${var.character_app_name}
+            permission: CAN_USE
+        - name: openai-api-key
+          description: Existing OpenAI credential shared by secret reference.
+          secret:
+            scope: ${var.openai_secret_scope_name}
+            key: openai_api_key
+            permission: READ
+        - name: gemini-api-key
+          description: Gemini/Veo credential.
+          secret:
+            scope: ${resources.secret_scopes.video_secrets.name}
+            key: gemini_api_key
+            permission: READ
+        - name: worker-proxy-token
+          description: Shared token restricting private provider proxy calls.
+          secret:
+            scope: ${resources.secret_scopes.video_secrets.name}
+            key: worker_proxy_token
+            permission: READ

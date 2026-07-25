@@ -135,7 +135,12 @@ The accepted response contains polling URLs:
 }
 ```
 
-`GET /v1/character-jobs/{job_id}` returns no assets while queued/running. Successful terminal responses contain `source`, `normalized`, and `angle_grid` entries with `/Volumes` URIs, Files API URLs, byte counts, and SHA-256 hashes.
+`GET /v1/character-jobs/{job_id}` returns no assets while queued/running.
+Successful terminal responses contain `source`, `normalized`, and `angle_grid`
+entries with `/Volumes` URIs, Files API URLs, authenticated `service_api_url`
+paths, byte counts, and SHA-256 hashes. Other private Databricks Apps should use
+the service path with an App-audience OAuth token; the Files API path remains
+available to trusted principals with Volume grants.
 
 `GET /v1/character-jobs/{job_id}/costs` returns one event per OpenAI attempt. OpenAI values are usage-derived estimates with a versioned price snapshot. Lakeflow cost remains `pending_billing` until the hourly system-table reconciliation observes the run.
 

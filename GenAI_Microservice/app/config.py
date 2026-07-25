@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     app_env: str = "development"
     host: str = "0.0.0.0"
     port: int = 8001
+    enable_legacy_scene_api: bool = False
 
     # LLM provider keys (optional for scaffold)
     openai_api_key: str | None = None
