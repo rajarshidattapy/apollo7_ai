@@ -33,17 +33,21 @@ def main() -> None:
     assert len(p.build_cue_sheet([dict(c, scene_id=1) for c in cues])) == 1
 
     bed = tone(300, 6000)  # shorter than the speech: must loop, not truncate
-    mixed = p.mix(segments, bed)
-    assert len(mixed) == sum(len(s) for s, _ in segments), (len(mixed), sum(len(s) for s, _ in segments))
+    speech, background, mixed = p.stems(segments, bed)
+    total = sum(len(s) for s, _ in segments)
+    assert len(speech) == len(background) == len(mixed) == total, "stems must stay sample-aligned"
     assert audioop.max(mixed, 2) <= 32767
 
-    # the bed is audible in the gap and pushed down under speech
-    gap = mixed[2 * p.SR : 2 * p.SR + 2 * 4000]
-    mid_speech = mixed[p.SR : p.SR + 2 * 4000]
-    assert audioop.rms(gap, 2) > 0, "bed should be present in silence gaps"
-    assert audioop.rms(gap, 2) < audioop.rms(mid_speech, 2), "speech must sit above the bed"
+    # the background stem alone: audible in the gap, ducked under speech
+    gap = background[2 * p.SR : 2 * p.SR + 2 * 4000]
+    under = background[p.SR : p.SR + 2 * 4000]
+    assert audioop.rms(gap, 2) > audioop.rms(under, 2), "bed must duck under speech"
+    assert audioop.rms(under, 2) > 0, "duck is a dip, not a mute"
+    assert audioop.rms(speech[2 * p.SR : 2 * p.SR + 2 * 4000], 2) == 0, "speech stem is silent in gaps"
 
-    assert p.mix(segments) == p.mix(segments, b""), "music is optional"
+    # no music: background stem empty, mixed == speech
+    s2, b2, m2 = p.stems(segments)
+    assert b2 == b"" and m2 == s2, "music is optional"
     assert p.prosody({"text": "hi", "emotion": "sad", "intensity": 1.0, "pace": "slow"})[1]["speed"] < 1.0
 
     scene = p._extract_naive("[SCENE 1]\nMeera: Where were you? I called you.\nHe said nothing.")

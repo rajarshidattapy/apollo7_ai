@@ -26,8 +26,16 @@ load_dotenv(BASE / ".env")
 
 OUT = BASE / "out"
 CACHE = BASE / "cache"
-OUT.mkdir(exist_ok=True)
-CACHE.mkdir(exist_ok=True)
+
+
+def _dir(path: Path) -> Path:
+    """Directories are recreated on demand — they get deleted between runs."""
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+_dir(OUT)
+_dir(CACHE)
 
 EL_KEY = os.getenv("ELEVEN_LABS_API_KEY", "")
 OPENAI_KEY = os.getenv("OPENAI_API_KEY", "")
@@ -65,10 +73,11 @@ FADE_IN_S, FADE_OUT_S = 2.0, 3.0
 # --------------------------------------------------------------------------
 
 EXTRACT_SYSTEM = """You are a script analyst preparing a screenplay for AI voice casting.
+
 For every character infer: gender (male/female/unspecified - only if clearly implied by
 name, pronouns or dialogue context), age_range (child/teen/young_adult/adult/elderly),
 accent_hint (e.g. "indian english", "british english", "neutral american"),
-personality_tone.
+personality_tone, and description (one sentence on who they are and how they sound).
 
 For every line infer:
 - emotion: one of [neutral, happy, sad, angry, fearful, surprised, sarcastic, whispering, shouting]
@@ -77,13 +86,21 @@ For every line infer:
 - subtext: one short phrase, only if surface emotion and true intent differ
 - scene_id: integer, incremented at each scene/beat boundary
 
+The script may be multilingual. Set "language" to the dominant language (BCP-47, e.g. "en",
+"hi", "es") and each turn's "language" to that line's own language. Keep every turn's text
+in its original language and script - never translate or transliterate.
+
+"background" describes the continuous audio bed for the whole piece: setting, ambience and
+scoring in one prompt-ready sentence (e.g. "rain on a tin roof under a slow, sparse piano").
+
 Never invent a gender or ethnicity the text doesn't support - default to "unspecified".
 Output strict JSON matching:
-{"scene_mood": str, "background_suggestion": str, "language": "en",
+{"title": str, "scene_mood": str, "background": str, "background_suggestion": str,
+ "language": str, "summary": str,
  "characters": [{"id": "char_1", "name": str, "gender": str, "age_range": str,
-                 "accent_hint": str, "personality_tone": str}],
+                 "accent_hint": str, "personality_tone": str, "description": str}],
  "turns": [{"turn_id": int, "scene_id": int, "character_id": "char_1", "text": str,
-            "emotion": str, "intensity": float, "pace": str, "subtext": str}]}
+            "language": str, "emotion": str, "intensity": float, "pace": str, "subtext": str}]}
 No prose outside JSON."""
 
 
@@ -138,6 +155,7 @@ def _extract_naive(script: str) -> dict:
                 "age_range": "adult",
                 "accent_hint": "",
                 "personality_tone": "",
+                "description": "Inferred without an LLM — set OPENAI_API_KEY for real casting notes.",
             }
         return chars[name]["id"]
 
@@ -166,9 +184,11 @@ def _extract_naive(script: str) -> dict:
                 }
             )
     return {
+        "title": "Untitled script",
         "scene_mood": "neutral narration",
-        "background_suggestion": "soft ambient underscore",
+        "background": "soft ambient underscore, sparse and unobtrusive",
         "language": "en",
+        "summary": "",
         "characters": list(chars.values()),
         "turns": turns,
     }
@@ -197,9 +217,12 @@ def _sentences(text: str) -> list[str]:
 
 def voice_bank(max_age_days: int = 7) -> list[dict]:
     """Cached voice pool. Shared library first, own voices as fallback."""
-    path = CACHE / "voices.json"
-    if path.exists() and time.time() - path.stat().st_mtime < max_age_days * 86400:
-        return json.loads(path.read_text(encoding="utf-8"))
+    path = _dir(CACHE) / "voices.json"
+    try:
+        if path.exists() and time.time() - path.stat().st_mtime < max_age_days * 86400:
+            return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:  # stale/corrupt cache must never fail a render
+        print(f"[stage2] voice cache unreadable ({exc}); refetching")
 
     voices: list[dict] = []
     for url, key, params in (
@@ -226,7 +249,10 @@ def voice_bank(max_age_days: int = 7) -> list[dict]:
             print(f"[stage2] {url} unavailable ({exc})")
 
     if voices:
-        path.write_text(json.dumps(voices), encoding="utf-8")
+        try:
+            path.write_text(json.dumps(voices), encoding="utf-8")
+        except OSError as exc:
+            print(f"[stage2] could not cache voice bank ({exc}); continuing")
     return voices
 
 
@@ -266,7 +292,10 @@ def cast(characters: list[dict]) -> dict[str, str]:
 
 def prosody(turn: dict) -> tuple[str, dict]:
     """Turn -> (text with audio tags, voice_settings incl. speed)."""
-    stability, style, speed = EMOTION.get(turn.get("emotion", "neutral"), EMOTION["neutral"])
+    emotion = turn.get("emotion", "neutral")
+    if emotion not in EMOTION:  # LLMs stray from the enum; silent fallback would hide it
+        print(f"[stage3] unmapped emotion {emotion!r} -> neutral; add it to EMOTION to voice it")
+    stability, style, speed = EMOTION.get(emotion, EMOTION["neutral"])
     style = round(min(1.0, style * (0.5 + float(turn.get("intensity", 0.5)))), 2)
     speed = {"slow": speed * 0.92, "fast": speed * 1.08}.get(turn.get("pace"), speed)
     settings = {
@@ -313,9 +342,9 @@ def tts(text: str, voice_id: str, settings: dict) -> bytes:
 def music_bed(prompt: str, length_ms: int) -> bytes:
     """One continuous bed for the whole runtime (prd.md §6), cached by prompt+length."""
     key = hashlib.sha256(f"{prompt}|{length_ms // 5000}".encode()).hexdigest()[:16]
-    path = CACHE / f"bed_{key}.pcm"
+    path = _dir(CACHE) / f"bed_{key}.pcm"
     if path.exists():
-        return path.read_bytes()
+        return path.read_bytes()  # generation is billed per call, so reuse aggressively
     r = httpx.post(
         f"{EL}/music",
         headers=_el_headers(),
@@ -370,25 +399,51 @@ def _fade(pcm: bytes, steps: int = 24) -> bytes:
     return bytes(body)
 
 
-def mix(segments: list[tuple[bytes, bool]], bed: bytes = b"") -> bytes:
-    """Stitch speech and lay the ducked bed underneath (prd.md §7)."""
+def normalize(pcm: bytes, target: int = 29_000) -> bytes:
+    # ponytail: peak normalise to ~-1 dBFS instead of -16 LUFS; swap in pyloudnorm if loudness matters
+    peak = audioop.max(pcm, 2) or 1
+    return audioop.mul(pcm, 2, min(4.0, target / peak))
+
+
+def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
+    """Bed looped to the speech length, ducked under speech regions, faded in/out.
+
+    Returned as its own stem so it can be exported and re-mixed downstream.
+    """
+    total = sum(len(pcm) for pcm, _ in segments)
+    if not bed or not total:
+        return b""
+    fitted = _fit(bed, total)
+    out, pos = [], 0
+    for pcm, is_speech in segments:
+        n = len(pcm)
+        out.append(audioop.mul(fitted[pos : pos + n], 2, DUCK_UNDER if is_speech else DUCK_GAP))
+        pos += n
+    return _fade(b"".join(out))
+
+
+def stems(segments: list[tuple[bytes, bool]], bed: bytes = b"") -> tuple[bytes, bytes, bytes]:
+    """(speech, background, mixed) — all the same length, sample-aligned (prd.md §7)."""
     speech = b"".join(pcm for pcm, _ in segments)
     if not speech:
-        return b""
-    if bed:
-        fitted = _fit(bed, len(speech))
-        ducked, pos = [], 0
-        for pcm, is_speech in segments:
-            n = len(pcm)
-            ducked.append(audioop.mul(fitted[pos : pos + n], 2, DUCK_UNDER if is_speech else DUCK_GAP))
-            pos += n
-        speech = audioop.add(speech, _fade(b"".join(ducked)), 2)
-    # ponytail: peak normalise to ~-1 dBFS instead of -16 LUFS; swap in pyloudnorm if loudness matters
-    peak = audioop.max(speech, 2) or 1
-    return audioop.mul(speech, 2, min(4.0, 29_000 / peak))
+        return b"", b"", b""
+    speech = normalize(speech)
+    background = duck_bed(segments, bed)
+    if not background:
+        return speech, b"", speech
+    mixed = audioop.add(speech, background, 2)  # audioop clips rather than wrapping
+    peak = audioop.max(mixed, 2)
+    if peak > 31_000:  # scale the sum back rather than let it hit the rails
+        mixed = audioop.mul(mixed, 2, 31_000 / peak)
+    return speech, background, mixed
+
+
+def mix(segments: list[tuple[bytes, bool]], bed: bytes = b"") -> bytes:
+    return stems(segments, bed)[2]
 
 
 def write_wav(path: Path, pcm: bytes) -> float:
+    _dir(path.parent)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -452,6 +507,8 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
                 "scene_id": turn.get("scene_id", 1),
                 "speaker": names.get(turn.get("character_id"), "Narrator"),
                 "text": turn["text"],
+                "language": turn.get("language") or scene.get("language", ""),
+                "emotion": turn.get("emotion", "neutral"),
                 "start": 0.0,
                 "end": 0.0,
             }
@@ -461,32 +518,47 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
         cue["start"], cue["end"] = start, end
 
     total_ms = int(sum(len(p) for p, _ in segments) / 2 / SR * 1000)
-    bed = b""
+    bed, bed_prompt = b"", ""
     if music and total_ms:
         try:
-            prompt = (
-                f"{scene.get('background_suggestion') or scene.get('scene_mood', 'calm')} "
-                "underscore, sparse, slow tempo, loops well, no vocals"
+            bed_prompt = (
+                f"{scene.get('background') or scene.get('background_suggestion') or scene.get('scene_mood', 'calm')}"
+                " — continuous background bed, sparse, slow, loops well, no vocals"
             )
-            bed = music_bed(prompt, total_ms)
+            bed = music_bed(bed_prompt, total_ms)
         except Exception as exc:
-            print(f"[stage6] music bed unavailable ({exc}); rendering speech only")
+            bed_prompt = ""
+            print(f"[stage6] background unavailable ({exc}); rendering speech only")
 
-    duration = write_wav(OUT / f"{job}.wav", mix(segments, bed))
+    speech, background, mixed = stems(segments, bed)
+    duration = write_wav(OUT / f"{job}_speech.wav", speech)
+    write_wav(OUT / f"{job}_mixed.wav", mixed)
+    if background:
+        write_wav(OUT / f"{job}_background.wav", background)
+
+    _dir(OUT)
     (OUT / f"{job}.srt").write_text(build_srt(cues), encoding="utf-8")
     beats = build_cue_sheet(cues)
     (OUT / f"{job}.json").write_text(
-        json.dumps({"scene": scene, "voices": voices, "captions": cues, "cue_sheet": beats}, indent=2),
+        json.dumps(
+            {"scene": scene, "voices": voices, "background_prompt": bed_prompt, "captions": cues, "cue_sheet": beats},
+            indent=2,
+            ensure_ascii=False,
+        ),
         encoding="utf-8",
     )
 
     return {
         "job": job,
         "duration": round(duration, 2),
-        "audio_url": f"/out/{job}.wav",
+        "speech_url": f"/out/{job}_speech.wav",
+        "background_url": f"/out/{job}_background.wav" if background else None,
+        "mixed_url": f"/out/{job}_mixed.wav",
+        "audio_url": f"/out/{job}_mixed.wav",  # back-compat
         "srt_url": f"/out/{job}.srt",
         "data_url": f"/out/{job}.json",
-        "has_music": bool(bed),
+        "has_music": bool(background),
+        "background_prompt": bed_prompt,
         "scene": scene,
         "voices": voices,
         "captions": cues,

@@ -67,6 +67,23 @@
   .cue.on .who,.cue.on .t{color:#8fb4ee}
   .cue .txt{flex:1;font-size:13.5px}
 
+  .scene{background:#11151b;border:1px solid var(--line);border-radius:9px;padding:11px 13px;font-size:13.5px}
+  .scene div{margin:3px 0}
+  .scene b{color:var(--dim);font-weight:600;font-size:11.5px;text-transform:uppercase;
+           letter-spacing:.05em;margin-right:7px}
+  .cast{display:grid;gap:9px}
+  .person{background:#11151b;border:1px solid var(--line);border-radius:9px;padding:11px 13px}
+  .person .top{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:5px}
+  .person .name{font-weight:600}
+  .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
+  .person .desc{font-size:13px;color:#c3cad4}
+  .person .vid{font:11.5px/1.6 ui-monospace,monospace;color:var(--dim);margin-top:5px}
+  .track{margin-bottom:12px}
+  .track .label{display:flex;justify-content:space-between;align-items:baseline;
+                font-size:12.5px;color:var(--dim);margin-bottom:3px}
+  .track .label b{color:var(--ink);font-size:13.5px;font-weight:600}
+  .track audio{margin:0}
+  .lang{font-size:10.5px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:0 4px}
   table{width:100%;border-collapse:collapse;font-size:13px}
   th{text-align:left;color:var(--dim);font-weight:600;font-size:11.5px;text-transform:uppercase;
      letter-spacing:.05em;padding:0 10px 6px 0}
@@ -88,32 +105,39 @@
       <textarea id="script" spellcheck="false" placeholder="Narrator: Once, there was a train…"></textarea>
       <div class="controls">
         <button id="go">Render</button>
-        <label><input type="checkbox" id="music" checked> music bed</label>
+        <label><input type="checkbox" id="music" checked> generate background</label>
         <select id="sample" title="Load a sample script">
           <option value="">samples…</option>
           <option value="dialogue">Two characters</option>
           <option value="narration">Narration only</option>
+          <option value="multilingual">Multilingual (EN + HI)</option>
         </select>
         <button class="ghost" id="clear" type="button">Clear</button>
       </div>
       <div class="status" id="status"></div>
       <div id="error" hidden class="error"><b id="errTitle"></b><pre id="errBody"></pre></div>
-      <p class="hint">Ctrl+Enter renders. One TTS call per line — a 60s script takes a minute or two.</p>
     </section>
 
     <section class="panel">
       <h2>Output</h2>
       <div id="empty" class="empty">Nothing rendered yet.</div>
       <div id="result" hidden>
-        <audio id="player" controls preload="metadata"></audio>
         <div class="meta" id="meta"></div>
-        <div class="links" id="links"></div>
+        <div id="scene"></div>
+
+        <h2 style="margin-top:20px">Cast</h2>
+        <div id="cast"></div>
+
+        <h2 style="margin-top:20px">Tracks</h2>
+        <div id="tracks"></div>
+
         <h2 style="margin-top:20px">Captions</h2>
         <div class="cues" id="cues"></div>
+
         <h2 style="margin-top:20px">Image cue sheet</h2>
         <table id="beats"></table>
-        <h2 style="margin-top:20px">Casting</h2>
-        <table id="cast"></table>
+
+        <div class="links" id="links" style="margin-top:18px"></div>
       </div>
     </section>
   </div>
@@ -135,7 +159,15 @@ This train was discontinued twenty years ago.
 Nobody could say who kept the lamps burning, or why the clock above the arch still kept perfect time.
 
 [SCENE 2]
-Every night at ten past eleven, the rails hummed — softly, patiently — as if something were still coming.`
+Every night at ten past eleven, the rails hummed — softly, patiently — as if something were still coming.`,
+  multilingual: `[SCENE 1 — a station platform, late monsoon night]
+Narrator: The last train had gone an hour ago, but she was still waiting.
+Meera: तुम कहाँ थे? मैंने चार बार फ़ोन किया।
+Arjun: I'm sorry. I lost track of time.
+Meera: हर बार यही कहते हो।
+
+[SCENE 2]
+Narrator: The rain answered for him, and the platform went quiet again.`
 };
 
 // The page may be opened from the API itself (http://localhost:8002) or from a
@@ -234,37 +266,73 @@ async function render() {
 
 function show(d) {
   cues = d.captions || [];
-  $('player').src = API + d.audio_url;
-  $('meta').innerHTML = [
-    `${d.duration}s`, `${cues.length} lines`, `${(d.cue_sheet || []).length} beats`,
-    d.has_music ? 'music bed' : 'speech only'
-  ].map(t => `<span>${esc(t)}</span>`).join('');
-  $('links').innerHTML = [['WAV', d.audio_url], ['SRT', d.srt_url], ['Scene JSON', d.data_url]]
-    .map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
+  const s = d.scene || {};
 
+  $('meta').innerHTML = [
+    `${d.duration}s`, `${cues.length} lines`, `${(s.characters || []).length} characters`,
+    `${(d.cue_sheet || []).length} beats`, d.has_music ? 'background generated' : 'speech only',
+    s.language || ''
+  ].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join('');
+
+  // --- scene ---
+  $('scene').innerHTML = '<div class="scene">' + [
+    ['Title', s.title], ['Summary', s.summary], ['Mood', s.scene_mood],
+    ['Background', s.background || s.background_suggestion],
+    ['Bed prompt', d.background_prompt]
+  ].filter(([, v]) => v).map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('') + '</div>';
+
+  // --- cast ---
+  $('cast').innerHTML = '<div class="cast">' + (s.characters || []).map(c => {
+    const tags = [c.gender, c.age_range, c.accent_hint, c.personality_tone]
+      .filter(t => t && t !== 'unspecified')
+      .map(t => `<span class="tag">${esc(String(t).replace(/_/g, ' '))}</span>`).join('');
+    const lines = cues.filter(x => x.speaker === c.name).length;
+    return `<div class="person">
+      <div class="top"><span class="name">${esc(c.name || c.id)}</span>${tags}
+        <span class="tag">${lines} line${lines === 1 ? '' : 's'}</span></div>
+      ${c.description ? `<div class="desc">${esc(c.description)}</div>` : ''}
+      <div class="vid">voice_id ${esc(d.voices?.[c.id] || '—')}</div>
+    </div>`;
+  }).join('') + '</div>';
+
+  // --- tracks: dialogue / background / mixed ---
+  $('tracks').innerHTML = [
+    ['Mixed', 'both stems together', d.mixed_url, true],
+    ['Dialogue', 'voices only, no bed', d.speech_url, false],
+    ['Background', d.has_music ? 'generated bed, ducked to fit' : 'not generated', d.background_url, false]
+  ].map(([name, note, url, main]) => url ? `<div class="track">
+      <div class="label"><b>${name}</b><span>${esc(note)}</span></div>
+      <audio controls preload="metadata" ${main ? 'id="player"' : ''} src="${API + url}"></audio>
+    </div>` : `<div class="track"><div class="label"><b>${name}</b><span>${esc(note)}</span></div></div>`
+  ).join('');
+
+  // --- captions (mixed track drives the highlight) ---
   $('cues').innerHTML = cues.map((c, i) =>
     `<div class="cue" data-i="${i}"><span class="t">${c.start.toFixed(2)}</span>` +
-    `<span class="who">${esc(c.speaker)}</span><span class="txt">${esc(c.text)}</span></div>`).join('');
+    `<span class="who">${esc(c.speaker)}</span><span class="txt">${esc(c.text)}` +
+    `${c.language && c.language !== s.language ? ` <span class="lang">${esc(c.language)}</span>` : ''}</span></div>`
+  ).join('');
   nodes = [...$('cues').children];
   nodes.forEach(el => el.onclick = () => {
     $('player').currentTime = cues[el.dataset.i].start; $('player').play();
   });
+  $('player').ontimeupdate = highlight;
 
   $('beats').innerHTML = '<tr><th>beat</th><th>scene</th><th>start</th><th>end</th></tr>' +
     (d.cue_sheet || []).map(b =>
       `<tr><td>${b.beat_id}</td><td>${b.scene_id}</td><td>${b.start.toFixed(2)}s</td><td>${b.end.toFixed(2)}s</td></tr>`
     ).join('');
 
-  const names = Object.fromEntries((d.scene?.characters || []).map(c => [c.id, c.name]));
-  $('cast').innerHTML = '<tr><th>character</th><th>voice_id</th></tr>' +
-    Object.entries(d.voices || {}).map(([id, v]) =>
-      `<tr><td>${esc(names[id] || id)}</td><td>${esc(v)}</td></tr>`).join('');
+  $('links').innerHTML = [
+    ['mixed.wav', d.mixed_url], ['dialogue.wav', d.speech_url],
+    ['background.wav', d.background_url], ['captions.srt', d.srt_url], ['scene.json', d.data_url]
+  ].filter(([, u]) => u).map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
 
   $('empty').hidden = true;
   $('result').hidden = false;
 }
 
-$('player').ontimeupdate = () => {
+function highlight() {
   const t = $('player').currentTime;
   let active = null;
   nodes.forEach((el, i) => {
@@ -273,7 +341,7 @@ $('player').ontimeupdate = () => {
     el.classList.toggle('on', on);
   });
   if (active) active.scrollIntoView({ block: 'nearest' });
-};
+}
 </script>
 </body>
 </html>
