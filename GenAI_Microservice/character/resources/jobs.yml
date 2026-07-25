@@ -39,6 +39,12 @@ resources:
           default: ${resources.secret_scopes.character_secrets.name}
         - name: secret_key
           default: openai_api_key
+        - name: openai_proxy_url
+          default: ${var.openai_proxy_url}
+        - name: openai_proxy_app_name
+          default: ${var.app_name}
+        - name: proxy_token_key
+          default: worker_proxy_token
       tasks:
         - task_key: generate_character
           timeout_seconds: 1800
@@ -69,6 +75,12 @@ resources:
               - "{{job.parameters.secret_scope}}"
               - --secret-key
               - "{{job.parameters.secret_key}}"
+              - --openai-proxy-url
+              - "{{job.parameters.openai_proxy_url}}"
+              - --openai-proxy-app-name
+              - "{{job.parameters.openai_proxy_app_name}}"
+              - --proxy-token-key
+              - "{{job.parameters.proxy_token_key}}"
               - --attempts
               - "3"
               - --concurrency

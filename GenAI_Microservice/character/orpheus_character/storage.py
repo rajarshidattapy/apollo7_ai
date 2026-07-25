@@ -214,8 +214,11 @@ class VolumeStore:
         relative = volume_path.as_posix()
         if not relative.startswith("/Volumes/"):
             raise ValueError("Files API links require a /Volumes path")
+        databricks_host = databricks_host.strip().rstrip("/")
+        if "://" not in databricks_host:
+            databricks_host = f"https://{databricks_host}"
         return (
-            f"{databricks_host.rstrip('/')}/api/2.0/fs/files{quote(relative, safe='/')}"
+            f"{databricks_host}/api/2.0/fs/files{quote(relative, safe='/')}"
         )
 
 

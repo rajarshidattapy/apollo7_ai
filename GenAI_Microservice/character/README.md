@@ -6,7 +6,7 @@ This directory is a standalone Databricks App and Lakeflow Jobs bundle. It accep
 
 1. `POST /v1/character-jobs` sanitizes the upload and writes `source/source.png`.
 2. The App submits the `character_generation` Lakeflow Job and returns HTTP 202.
-3. The serverless wheel task creates the normalized front view, cardinal anchors, diagonal views, and deterministic grid.
+3. The serverless wheel task exchanges its notebook token for an App-audience OAuth token, then uses the App's private OpenAI proxy to create the normalized front view, cardinal anchors, diagonal views, and deterministic grid.
 4. `manifest.json` is written last. The status API exposes authenticated Databricks Files API links only after the manifest is complete.
 5. The hourly reconciliation job joins `system.billing.usage` with `system.billing.list_prices`, upserts the Lakeflow list-price cost, and updates the manifest.
 
@@ -33,7 +33,8 @@ Internal `_request.json`, `_idempotency`, and `_deleted` records provide restart
 - The cloud/region object-storage list rate in USD per GiB-month. It is used
   only for the service/day managed-Volume estimate.
 - `system.billing.usage` and `system.billing.list_prices` enabled and readable by the worker service principal.
-- Serverless egress to `api.openai.com` and the configured Python package index.
+- App egress to `api.openai.com`, plus Lakeflow egress to the private Databricks
+  App URL and the configured Python package index.
 - A verified OpenAI API organization if required for GPT Image access.
 
 The service intentionally does not place the OpenAI key in bundle variables or source control.
@@ -54,11 +55,11 @@ This workspace is Databricks Free Edition. Standard Unity Catalog catalogs and
 managed default storage are available, but `system.billing` currently exposes no
 readable tables. The `dev` target therefore deploys the reconciliation job with
 its schedule paused; OpenAI usage-cost events remain available immediately, while
-Databricks compute cost stays `pending_billing`. Free Edition restricts serverless
-outbound internet, but the saved `Orpheus OpenAI Egress Probe` notebook confirmed
-reachability of `api.openai.com` on 2026-07-25 by receiving the expected HTTP 401
-response to an unauthenticated request. For production, use a paid workspace with
-billing system tables and configurable serverless egress.
+Databricks compute cost stays `pending_billing`. Free Edition's Lakeflow egress
+does not call OpenAI directly: the worker obtains an App-audience OAuth token and
+calls the private App proxy, whose OpenAI key is injected from a Databricks secret
+resource. For production, use a paid workspace with billing system tables and
+configurable serverless egress.
 
 ## Deploy
 
@@ -86,9 +87,19 @@ databricks secrets put-secret \
   orpheus_character_secrets \
   openai_api_key \
   --string-value "$OPENAI_API_KEY"
+
+WORKER_PROXY_TOKEN="$(openssl rand -hex 32)"
+databricks secrets put-secret \
+  orpheus_character_secrets \
+  worker_proxy_token \
+  --string-value "$WORKER_PROXY_TOKEN"
+unset WORKER_PROXY_TOKEN
 ```
 
-Create the Delta tables and views, then start the App:
+After the App is first created in a new workspace, set
+`app_service_principal_name` to its application ID so the bundle can persist the
+secret, schema, and Volume grants. Create the Delta tables and views, then start
+the App:
 
 ```bash
 databricks bundle run -t dev character_schema_bootstrap
@@ -154,7 +165,8 @@ Local mode executes the same `CharacterWorker` asynchronously inside the API
 process, stores outputs under `.local-volume`, and exposes local download routes
 in completed status responses. It calls the real OpenAI Image Edit API and
 therefore spends API credit. Production mode remains Lakeflow-backed and reads
-the OpenAI key from the Databricks secret scope.
+the OpenAI key through the App's Databricks secret resource. The Lakeflow worker
+never receives the OpenAI key.
 
 Run the authenticated deployed-workspace smoke test with:
 

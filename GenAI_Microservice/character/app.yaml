@@ -15,6 +15,10 @@ env:
     valueFrom: character-assets
   - name: DATABRICKS_WAREHOUSE_ID
     valueFrom: analytics-warehouse
+  - name: OPENAI_API_KEY
+    valueFrom: openai-api-key
+  - name: WORKER_PROXY_TOKEN
+    valueFrom: worker-proxy-token
   - name: OPENAI_IMAGE_MODEL
     value: gpt-image-2-2026-04-21
   - name: CHARACTER_PROMPT_VERSION

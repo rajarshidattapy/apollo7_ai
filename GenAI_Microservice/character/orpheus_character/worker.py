@@ -20,6 +20,7 @@ from .openai_images import (
     OpenAIImageGenerator,
     local_event,
 )
+from .openai_proxy import DatabricksAppImageProxy
 from .prompts import NORMALIZATION_PROMPT, angle_prompt
 from .storage import (
     JobPaths,
@@ -43,23 +44,25 @@ DIAGONALS = {
 }
 
 
-def _load_openai_key(scope: str, key: str) -> str:
-    direct = os.getenv("OPENAI_API_KEY", "").strip()
-    if direct:
-        return direct
+def _load_secret(scope: str, key: str) -> str:
     try:
         from pyspark.dbutils import DBUtils
         from pyspark.sql import SparkSession
 
         spark = SparkSession.getActiveSession() or SparkSession.builder.getOrCreate()
-        return DBUtils(spark).secrets.get(scope=scope, key=key)
+        return DBUtils(spark).secrets.get(scope=scope, key=key).strip()
     except Exception:  # noqa: BLE001 - DBUtils is absent outside Spark tasks
         from databricks.sdk import WorkspaceClient
 
         encoded = WorkspaceClient().secrets.get_secret(scope=scope, key=key).value
         if not encoded:
             raise RuntimeError(f"Secret {scope}/{key} is empty")
-        return base64.b64decode(encoded).decode("utf-8")
+        return base64.b64decode(encoded).decode("utf-8").strip()
+
+
+def _load_openai_key(scope: str, key: str) -> str:
+    direct = os.getenv("OPENAI_API_KEY", "").strip()
+    return direct or _load_secret(scope, key)
 
 
 class CharacterWorker:
@@ -74,11 +77,29 @@ class CharacterWorker:
         self.sink = sink or DeltaTelemetrySink(args.jobs_table, args.events_table)
         self.events: list[dict[str, Any]] = []
         self.request = read_json(self.paths.request)
-        self.generator = generator or OpenAIImageGenerator(
-            api_key=_load_openai_key(args.secret_scope, args.secret_key),
-            model=args.model,
-            attempts=args.attempts,
-        )
+        if generator is not None:
+            self.generator = generator
+        elif args.openai_proxy_url:
+            proxy = DatabricksAppImageProxy(
+                proxy_url=args.openai_proxy_url,
+                proxy_app_name=args.openai_proxy_app_name,
+                proxy_token=_load_secret(
+                    args.secret_scope,
+                    args.proxy_token_key,
+                ),
+            )
+            self.generator = OpenAIImageGenerator(
+                api_key="proxied-through-databricks-app",
+                model=args.model,
+                attempts=args.attempts,
+                client=proxy,
+            )
+        else:
+            self.generator = OpenAIImageGenerator(
+                api_key=_load_openai_key(args.secret_scope, args.secret_key),
+                model=args.model,
+                attempts=args.attempts,
+            )
         self._event_lock = asyncio.Lock()
 
     async def record(self, event: dict[str, Any]) -> None:
@@ -358,6 +379,9 @@ def parser() -> argparse.ArgumentParser:
     value.add_argument("--prompt-version", required=True)
     value.add_argument("--secret-scope", required=True)
     value.add_argument("--secret-key", required=True)
+    value.add_argument("--openai-proxy-url", default="")
+    value.add_argument("--openai-proxy-app-name", default="")
+    value.add_argument("--proxy-token-key", default="worker_proxy_token")
     value.add_argument("--attempts", type=int, default=3)
     value.add_argument("--concurrency", type=int, default=3)
     return value

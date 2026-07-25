@@ -48,3 +48,7 @@ def test_files_api_requires_governed_volume_path(tmp_path: Path) -> None:
         "https://workspace.example/api/2.0/fs/files"
         "/Volumes/catalog/schema/volume/a%20file.png"
     )
+    assert store.files_api_url(
+        "workspace.example",
+        Path("/Volumes/catalog/schema/volume/asset.png"),
+    ).startswith("https://workspace.example/")

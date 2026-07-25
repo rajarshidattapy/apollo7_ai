@@ -8,6 +8,8 @@ resources:
       permissions:
         - service_principal_name: ${var.trusted_backend_service_principal_name}
           level: CAN_USE
+        - service_principal_name: ${var.worker_service_principal_name}
+          level: CAN_USE
       resources:
         - name: character-generation-job
           description: Durable character generation workflow.
@@ -25,3 +27,15 @@ resources:
           sql_warehouse:
             id: ${var.warehouse_id}
             permission: CAN_USE
+        - name: openai-api-key
+          description: OpenAI credential for the private image proxy.
+          secret:
+            scope: ${resources.secret_scopes.character_secrets.name}
+            key: openai_api_key
+            permission: READ
+        - name: worker-proxy-token
+          description: Shared token restricting image proxy calls to the Lakeflow worker.
+          secret:
+            scope: ${resources.secret_scopes.character_secrets.name}
+            key: worker_proxy_token
+            permission: READ

@@ -12,6 +12,15 @@ resources:
         - principal: ${var.trusted_backend_service_principal_name}
           privileges:
             - USE_SCHEMA
+            - SELECT
+        - principal: ${var.app_service_principal_name}
+          privileges:
+            - USE_SCHEMA
+            - SELECT
+        - principal: ${workspace.current_user.userName}
+          privileges:
+            - USE_SCHEMA
+            - SELECT
 
   volumes:
     character_assets:
@@ -28,6 +37,10 @@ resources:
         - principal: ${var.trusted_backend_service_principal_name}
           privileges:
             - READ_VOLUME
+        - principal: ${var.app_service_principal_name}
+          privileges:
+            - READ_VOLUME
+            - WRITE_VOLUME
 
   secret_scopes:
     character_secrets:
@@ -35,6 +48,8 @@ resources:
       backend_type: DATABRICKS
       permissions:
         - service_principal_name: ${var.worker_service_principal_name}
+          level: READ
+        - service_principal_name: ${var.app_service_principal_name}
           level: READ
         - service_principal_name: ${var.deployment_service_principal_name}
           level: MANAGE
