@@ -8,6 +8,7 @@ from app.api.v1 import (
     scenes,
     scripts,
     sources,
+    video_gen_prompt,
     webhooks,
 )
 
@@ -18,5 +19,6 @@ api_router.include_router(scripts.router)
 api_router.include_router(characters.router)
 api_router.include_router(scenes.router)
 api_router.include_router(production_bible.router)
+api_router.include_router(video_gen_prompt.router)
 api_router.include_router(reviews.router)
 api_router.include_router(webhooks.router)
