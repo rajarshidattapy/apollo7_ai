@@ -28,6 +28,9 @@ load_dotenv(BASE / ".env")
 
 OUT = BASE / "out"
 CACHE = BASE / "cache"
+# Not a cache: a cloned voice_id is a billed artefact living on ElevenLabs, and losing
+# the map means re-cloning every character. out/ and cache/ are disposable; this isn't.
+PROJECTS = BASE / "projects"
 
 
 def _dir(path: Path) -> Path:
@@ -38,6 +41,7 @@ def _dir(path: Path) -> Path:
 
 _dir(OUT)
 _dir(CACHE)
+_dir(PROJECTS)
 
 EL_KEY = os.getenv("ELEVEN_LABS_API_KEY", "")
 OPENAI_KEY = os.getenv("OPENAI_API_KEY", "")
@@ -48,6 +52,11 @@ EL = "https://api.elevenlabs.io/v1"
 SR = 24_000
 FMT = "pcm_24000"  # highest PCM rate that doesn't need a Pro plan
 DEFAULT_VOICE = "21m00Tcm4TlvDq8ikWAM"  # Rachel
+TTS_RETRIES = 2  # eleven_v3 is alpha: a generation can come back short or fail outright
+# Anti-garbage floor only — a few seconds of opus, enough to reject an empty or truncated
+# upload. The real duration gate is client-side, where the sample can actually be decoded;
+# guessing seconds from a compressed byte count would be a fiction at any bitrate.
+MIN_SAMPLE_BYTES = 20_000
 
 # prd.md §4 — emotion -> voice_settings + speed
 EMOTION = {
@@ -638,13 +647,87 @@ def voice_bank(max_age_days: int = 7) -> list[dict]:
     return voices
 
 
-def cast(characters: list[dict]) -> dict[str, str]:
-    """One voice per character, locked for the whole script (prd.md §3.2)."""
-    bank = voice_bank()
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9_-]+", "_", str(name).strip().lower()).strip("_")[:60] or "default"
+
+
+def voice_map(project: str) -> dict[str, dict]:
+    """character_voice_map for one project (prd.md §3.3): name -> {voice_id, source, sample_hash}."""
+    try:
+        return json.loads((PROJECTS / f"{_slug(project)}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_voice_map(project: str, mapping: dict[str, dict]) -> dict[str, dict]:
+    _dir(PROJECTS).joinpath(f"{_slug(project)}.json").write_text(
+        json.dumps(mapping, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return mapping
+
+
+def clone_voice(project: str, character: str, audio: bytes, filename: str = "sample.webm") -> dict:
+    """Instant Voice Clone from a user recording (prd.md §3.3), priority 1 for casting.
+
+    Cloning is billed per call and the sample rarely changes, so an unchanged sample
+    reuses its voice_id instead of minting a second clone of the same person.
+
+    The caller is responsible for consent — this never defaults it to true.
+    """
+    if len(audio) < MIN_SAMPLE_BYTES:
+        raise ValueError(f"sample is only {len(audio)} bytes; record at least 30 s of speech")
+    digest = "sha256:" + hashlib.sha256(audio).hexdigest()
+    mapping = voice_map(project)
+    known = mapping.get(character) or {}
+    if known.get("sample_hash") == digest and known.get("voice_id"):
+        return known
+
+    r = httpx.post(
+        f"{EL}/voices/add",
+        headers=_el_headers(),
+        data={
+            "name": f"{_slug(project)}_{_slug(character)}",
+            "description": f"User-recorded voice for character {character}",
+            "remove_background_noise": "true",
+        },
+        files={"files": (filename, audio, "audio/webm")},
+        timeout=180,
+    )
+    r.raise_for_status()
+    mapping[character] = {
+        "voice_id": r.json()["voice_id"],
+        "source": "user_recorded",
+        "sample_hash": digest,
+    }
+    return _save_voice_map(project, mapping)[character]
+
+
+def forget_voice(project: str, character: str) -> dict[str, dict]:
+    """Drop back to a library match. The clone stays on ElevenLabs — deleting it there
+    would break any other project that reused the same voice_id."""
+    mapping = voice_map(project)
+    mapping.pop(character, None)
+    return _save_voice_map(project, mapping)
+
+
+def cast(characters: list[dict], project: str = "") -> dict[str, str]:
+    """One voice per character, locked for the whole script (prd.md §3.1).
+
+    Priority: the character's user-recorded clone, else a library match.
+    """
+    cloned = voice_map(project) if project else {}
     used: set[str] = set()
     assigned: dict[str, str] = {}
-
     for ch in characters:
+        entry = cloned.get(ch.get("name") or "") or {}
+        if entry.get("voice_id"):
+            assigned[ch["id"]] = entry["voice_id"]
+            used.add(entry["voice_id"])  # claimed before matching, so nobody else gets it
+
+    bank = voice_bank() if len(assigned) < len(characters) else []
+    for ch in characters:
+        if ch["id"] in assigned:
+            continue
         gender = (ch.get("gender") or "").lower()
         age = (ch.get("age_range") or "").lower().replace("_", " ")
         accent = (ch.get("accent_hint") or "").lower()
@@ -710,15 +793,47 @@ def _el_headers() -> dict:
 
 
 def tts(text: str, voice_id: str, settings: dict) -> bytes:
-    """One line -> raw PCM. Narration mode (prd.md §5)."""
-    r = httpx.post(
-        f"{EL}/text-to-speech/{voice_id}",
-        headers=_el_headers(),
-        params={"output_format": FMT},
-        json={"text": text, "model_id": EL_MODEL, "voice_settings": settings},
-        timeout=180,
-    )
-    r.raise_for_status()
+    """One line -> raw PCM, cached per (model, voice, text, settings).
+
+    The cache key IS the re-render scoping from prd.md §3.3: recording a new voice for
+    one character changes only that character's key, so re-rendering re-runs TTS for
+    their lines alone and everybody else is served from disk. No ElevenLabs spend for
+    lines that did not change.
+
+    eleven_v3 is alpha and occasionally returns a truncated or failed generation, so a
+    line retries rather than silently landing a gap in the timeline (prd.md §9).
+    """
+    key = hashlib.sha256(
+        json.dumps([EL_MODEL, voice_id, text, settings], sort_keys=True).encode()
+    ).hexdigest()[:16]
+    path = _dir(CACHE) / f"tts_{key}.pcm"
+    if path.exists():
+        return path.read_bytes()
+
+    for attempt in range(TTS_RETRIES + 1):
+        try:
+            r = httpx.post(
+                f"{EL}/text-to-speech/{voice_id}",
+                headers=_el_headers(),
+                params={"output_format": FMT},
+                json={"text": text, "model_id": EL_MODEL, "voice_settings": settings},
+                timeout=180,
+            )
+            r.raise_for_status()
+            if len(r.content) < SR // 10:  # under ~50 ms back is a failed generation, not a line
+                raise ValueError(f"{len(r.content)} bytes returned for {len(text)} chars")
+            break
+        except Exception as exc:
+            status = getattr(getattr(exc, "response", None), "status_code", 0)
+            if attempt == TTS_RETRIES or 400 <= status < 500:  # a bad key/voice won't fix itself
+                raise
+            print(f"[stage4] line failed ({exc}); retry {attempt + 1}/{TTS_RETRIES}")
+            time.sleep(1 + attempt)
+
+    try:
+        path.write_bytes(r.content)
+    except OSError as exc:
+        print(f"[stage4] could not cache line ({exc}); continuing")
     return r.content
 
 
@@ -1097,13 +1212,47 @@ def build_cue_sheet(cues: list[dict]) -> list[dict]:
 # --------------------------------------------------------------------------
 
 
-def render_script(script: str, music: bool = True, job: str | None = None) -> dict:
-    job = job or hashlib.sha256(f"{script}{time.time()}".encode()).hexdigest()[:12]
-    scene = extract(script)
+def _label(scene: dict) -> dict:
+    """Fill in line_id/speaker on every turn. Idempotent — analyze() and render both run it."""
     names = {c["id"]: c.get("name", c["id"]) for c in scene.get("characters", [])}
-    for t in scene["turns"]:
+    for t in scene.get("turns", []):
         t.setdefault("line_id", str(t.get("turn_id", 0)))
         t["speaker"] = names.get(t.get("character_id"), "Narrator")
+    return scene
+
+
+def voice_sources(scene: dict, project: str) -> dict[str, str]:
+    cloned = voice_map(project) if project else {}
+    return {c["id"]: cloned.get(c.get("name") or "", {}).get("source", "library_match")
+            for c in scene.get("characters", [])}
+
+
+def analyze(script: str, project: str = "") -> dict:
+    """Stage 1+2 only: title/summary/mood/background and the cast, with no TTS spend.
+
+    Split out so voices can be recorded against a settled cast list. The scene comes
+    back to the caller and is handed straight to render_script(), because re-extracting
+    is a fresh LLM call that can rename or merge characters — and any recording made in
+    between is keyed to the character NAME the user saw.
+    """
+    scene = _label(extract(script))
+    return {
+        "scene": scene,
+        "voices": cast(scene.get("characters", []), project),
+        "voice_sources": voice_sources(scene, project),
+        "project": project,
+    }
+
+
+def render_script(
+    script: str,
+    music: bool = True,
+    job: str | None = None,
+    project: str = "",
+    scene: dict | None = None,
+) -> dict:
+    job = job or hashlib.sha256(f"{script}{time.time()}".encode()).hexdigest()[:12]
+    scene = _label(scene) if scene and scene.get("turns") else _label(extract(script))
 
     # [A]+[C] one call resolves the playback order and designs the background track
     design: dict = {"order": [], "cues": []}
@@ -1116,7 +1265,9 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
             design = {"order": [], "cues": []}
 
     # [B] voice track
-    voices = cast(scene.get("characters", []))
+    # resolved here, not at analyze time: a voice recorded in between must be picked up
+    voices = cast(scene.get("characters", []), project)
+    sources = voice_sources(scene, project)
     far_lines = set(design.get("distant_line_ids") or [])
     segments: list[tuple[bytes, bool]] = []
     cues: list[dict] = []
@@ -1200,7 +1351,8 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     beats = build_cue_sheet(cues)
     (OUT / f"{job}.json").write_text(
         json.dumps(
-            {"scene": scene, "voices": voices, "sound_cues": sound_cues, "captions": cues, "cue_sheet": beats},
+            {"scene": scene, "voices": voices, "voice_sources": sources,
+             "sound_cues": sound_cues, "captions": cues, "cue_sheet": beats},
             indent=2,
             ensure_ascii=False,
         ),
@@ -1209,6 +1361,7 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
 
     return {
         "job": job,
+        "project": project,
         "duration": round(duration, 2),
         "audio_url": f"/out/{job}.wav",
         "dialogue_url": f"/out/{job}_dialogue.wav",
@@ -1219,6 +1372,7 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
         "sound_cues": sound_cues,
         "scene": scene,
         "voices": voices,
+        "voice_sources": sources,
         "captions": cues,
         "cue_sheet": beats,
     }

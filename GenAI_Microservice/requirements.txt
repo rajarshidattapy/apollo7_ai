@@ -4,3 +4,4 @@ pydantic==2.10.4
 pydantic-settings==2.7.0
 python-dotenv==1.0.1
 httpx==0.28.1  # audio/ pipeline: OpenAI + ElevenLabs REST calls
+python-multipart==0.0.29  # audio/ pipeline: voice-sample upload for IVC cloning

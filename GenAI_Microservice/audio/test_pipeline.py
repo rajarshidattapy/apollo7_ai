@@ -3,6 +3,8 @@
 import audioop
 import json
 import math
+import pathlib
+import tempfile
 
 import pipeline as p
 
@@ -250,6 +252,59 @@ def main() -> None:
     got = p.apply_order(two_scenes, ["n1", "2", "1", "n2"])  # deliberately cross-scene
     assert [t["line_id"] for t in got] == ["n1", "1", "2", "n2"], [t["line_id"] for t in got]
     assert [t["scene_id"] for t in got] == [1, 1, 2, 2], "scenes must stay contiguous and in order"
+
+    # --- casting: a recorded voice outranks a library match, and is never reassigned ---
+    proj = "test_only_project"
+    chars = [{"id": "c1", "name": "Meera"}, {"id": "c2", "name": "Arjun"}]
+    bank = [{"voice_id": "lib1", "name": "", "gender": "", "age": "", "accent": ""}]
+    p.voice_bank, real_bank = (lambda *a, **k: bank), p.voice_bank
+    try:
+        p._save_voice_map(proj, {"Meera": {"voice_id": "cloned1", "source": "user_recorded",
+                                           "sample_hash": "sha256:x"}})
+        got = p.cast(chars, proj)
+        assert got["c1"] == "cloned1", "a user recording wins over the library"
+        assert got["c2"] == "lib1", "everyone else still gets matched"
+
+        # ...and a cloned id can't also be handed to a second character
+        p._save_voice_map(proj, {"Meera": {"voice_id": "lib1", "source": "user_recorded"}})
+        got = p.cast(chars, proj)
+        assert got["c1"] == "lib1" and got["c2"] != "lib1", got
+
+        assert p.cast(chars)["c1"] == "lib1", "no project: library only, no map to read"
+        p.forget_voice(proj, "Meera")
+        assert p.voice_map(proj) == {}, "forgetting drops back to a library match"
+    finally:
+        p.voice_bank = real_bank
+        (p.PROJECTS / f"{p._slug(proj)}.json").unlink(missing_ok=True)
+
+    # a short sample must be rejected before it costs a cloning call
+    try:
+        p.clone_voice(proj, "Meera", b"\0" * 200)
+        raise SystemExit("a 200-byte sample must not reach ElevenLabs")
+    except ValueError:
+        pass
+
+    # --- line cache: keyed so one re-recorded voice re-renders only that character ---
+    calls = []
+
+    def fake_post(url, **kw):
+        calls.append(kw["json"]["text"])
+        return type("R", (), {"content": tone(300), "raise_for_status": lambda self: None,
+                              "json": lambda self: {}})()
+
+    p.httpx.post, real_post = fake_post, p.httpx.post
+    p.EL_KEY = p.EL_KEY or "test-key"
+    with tempfile.TemporaryDirectory() as tmp:  # never touch the real cache: it is billed audio
+        p.CACHE, real_cache = pathlib.Path(tmp), p.CACHE
+        try:
+            for _ in range(2):
+                p.tts("hello", "voiceA", {"speed": 1.0})
+            assert len(calls) == 1, "an unchanged line must come from the cache, not ElevenLabs"
+            p.tts("hello", "voiceB", {"speed": 1.0})  # same line, new voice = re-render
+            p.tts("hello", "voiceA", {"speed": 0.9})  # same voice, new prosody = re-render
+            assert len(calls) == 3, calls
+        finally:
+            p.httpx.post, p.CACHE = real_post, real_cache
 
     assert p.gap_ms({"pace": "fast"}) == 150
     assert p.gap_ms({"pace": "fast", "subtext": "pauses"}) == 400, "a scripted beat lengthens the gap"

@@ -78,6 +78,24 @@
   .tag{font-size:11px;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:1px 8px}
   .person .desc{font-size:13px;color:#c3cad4}
   .person .vid{font:11.5px/1.6 ui-monospace,monospace;color:var(--dim);margin-top:5px}
+  .person .top .mic{margin-left:auto;background:transparent;border:1px solid var(--line);
+                    color:var(--dim);padding:3px 9px;border-radius:999px;font-size:12px}
+  .person .mic:hover{color:var(--ink);border-color:#3a424e}
+  .tag.cloned{color:var(--ok);border-color:#254c39}
+
+  dialog{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:12px;
+         padding:18px;width:min(420px,92vw)}
+  dialog::backdrop{background:#0008}
+  dialog h3{margin:0 0 4px;font-size:15px}
+  dialog .hint{margin:0 0 14px}
+  .rec{display:flex;gap:10px;align-items:center;margin-bottom:12px}
+  .rec .dot{width:9px;height:9px;border-radius:50%;background:var(--bad);animation:pulse 1s infinite}
+  @keyframes pulse{50%{opacity:.25}}
+  .rec .clock{font:13px/1 ui-monospace,monospace;color:var(--dim)}
+  dialog label.consent{align-items:flex-start;gap:8px;margin-bottom:14px;line-height:1.45}
+  dialog .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  dialog .msg{font-size:12.5px;margin-top:10px;min-height:16px;color:var(--dim)}
+  dialog .msg.bad{color:var(--bad)}
   .track{margin-bottom:12px}
   .track .label{display:flex;justify-content:space-between;align-items:baseline;
                 font-size:12.5px;color:var(--dim);margin-bottom:3px}
@@ -94,8 +112,7 @@
 <body>
 <main>
   <header>
-    <h1>Script → Audio</h1>
-    <p>narration + ducked music bed + caption timings</p>
+    <h1>Script → Audio agent</h1>
   </header>
   <div class="chips" id="chips"><span class="chip">checking server…</span></div>
 
@@ -104,7 +121,8 @@
       <h2>Script</h2>
       <textarea id="script" spellcheck="false" placeholder="Narrator: Once, there was a train…"></textarea>
       <div class="controls">
-        <button id="go">Render</button>
+        <button id="gen">Generate</button>
+        <button id="go" disabled title="Generate the cast first">Render</button>
         <label><input type="checkbox" id="music" checked> generate background</label>
         <select id="sample" title="Load a sample script">
           <option value="">samples…</option>
@@ -114,36 +132,64 @@
         </select>
         <button class="ghost" id="clear" type="button">Clear</button>
       </div>
+      <p class="hint">project <input id="project" value="default" spellcheck="false"
+         style="background:#11151b;color:inherit;border:1px solid var(--line);border-radius:6px;
+                padding:2px 7px;font:inherit;font-size:12.5px;width:150px">
+         — scopes recorded voices and the line cache</p>
       <div class="status" id="status"></div>
       <div id="error" hidden class="error"><b id="errTitle"></b><pre id="errBody"></pre></div>
     </section>
 
     <section class="panel">
       <h2>Output</h2>
-      <div id="empty" class="empty">Nothing rendered yet.</div>
+      <div id="empty" class="empty">Nothing generated yet.</div>
       <div id="result" hidden>
         <div class="meta" id="meta"></div>
         <div id="scene"></div>
 
         <h2 style="margin-top:20px">Cast</h2>
+        <p class="hint" id="castHint" style="margin:-6px 0 10px">🎙 record a character to clone
+          their voice — leave it and they keep the matched ElevenLabs voice.</p>
         <div id="cast"></div>
 
-        <h2 style="margin-top:20px">Audio</h2>
-        <audio id="player" controls preload="metadata"></audio>
+        <div id="output" hidden>
+          <h2 style="margin-top:20px">Audio</h2>
+          <audio id="player" controls preload="metadata"></audio>
 
-        <h2 style="margin-top:20px">Captions</h2>
-        <div class="cues" id="cues"></div>
+          <h2 style="margin-top:20px">Captions</h2>
+          <div class="cues" id="cues"></div>
 
-        <h2 style="margin-top:20px">Sound design</h2>
-        <table id="sound"></table>
+          <h2 style="margin-top:20px">Sound design</h2>
+          <table id="sound"></table>
 
-        <h2 style="margin-top:20px">Image cue sheet</h2>
-        <table id="beats"></table>
+          <h2 style="margin-top:20px">Image cue sheet</h2>
+          <table id="beats"></table>
 
-        <div class="links" id="links" style="margin-top:18px"></div>
+          <div class="links" id="links" style="margin-top:18px"></div>
+        </div>
       </div>
     </section>
   </div>
+
+  <dialog id="mic">
+    <h3>Record <span id="micWho"></span>'s voice</h3>
+    <p class="hint">30–60 s of natural speech works best; 15 s is the floor. Quiet room, normal
+      distance from the mic.<br>Quality: <b>fast (IVC)</b> — instant, and strong on most voices.
+      Professional cloning is sharper on very distinctive voices or accents, but needs a higher
+      plan tier and far more audio.</p>
+    <div class="rec"><span class="dot" id="micDot" hidden></span>
+      <span class="clock" id="micClock">0.0 s</span>
+      <audio id="micPlay" controls hidden style="flex:1;margin:0"></audio></div>
+    <label class="consent"><input type="checkbox" id="micConsent">
+      I have the right to use this voice, and consent to it being cloned.</label>
+    <div class="row">
+      <button id="micRec">Record</button>
+      <button class="ghost" id="micSave" disabled>Use this voice</button>
+      <button class="ghost" id="micDrop" hidden>Use a library voice instead</button>
+      <button class="ghost" id="micClose" style="margin-left:auto">Close</button>
+    </div>
+    <div class="msg" id="micMsg"></div>
+  </dialog>
 </main>
 
 <script>
@@ -180,15 +226,29 @@ let API = new URLSearchParams(location.search).get('api')
        || localStorage.getItem('orpheus.api') || '';
 
 let cues = [], nodes = [], timer = null;
+let plan = null;  // {scene, voices, voice_sources} from Generate — the cast Render must use
+const project = () => $('project').value.trim() || 'default';
 
+// The cast is only valid for the script it came from: editing the script drops it, so a
+// recording can never end up attached to a character that no longer exists.
+function invalidate() {
+  plan = null;
+  $('go').disabled = true;
+  $('output').hidden = true;
+}
+
+$('project').value = localStorage.getItem('orpheus.project') || 'default';
+$('project').oninput = () => localStorage.setItem('orpheus.project', project());
 $('script').value = localStorage.getItem('orpheus.script') || SAMPLES.dialogue;
-$('script').oninput = () => localStorage.setItem('orpheus.script', $('script').value);
+$('script').oninput = () => { localStorage.setItem('orpheus.script', $('script').value); invalidate(); };
 $('sample').onchange = e => { if (e.target.value) { $('script').value = SAMPLES[e.target.value];
-  localStorage.setItem('orpheus.script', $('script').value); e.target.value = ''; } };
-$('clear').onclick = () => { $('script').value = ''; localStorage.removeItem('orpheus.script'); $('script').focus(); };
+  localStorage.setItem('orpheus.script', $('script').value); e.target.value = ''; invalidate(); } };
+$('clear').onclick = () => { $('script').value = ''; localStorage.removeItem('orpheus.script');
+  invalidate(); $('script').focus(); };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); render(); }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); (plan ? render : generate)(); }
 });
+$('gen').onclick = generate;
 $('go').onclick = render;
 
 health();
@@ -213,23 +273,44 @@ async function health() {
 const chip = (label, ok) =>
   `<span class="chip ${ok ? 'on' : 'off'}">${ok ? '●' : '○'} ${label}${ok ? '' : ' missing'}</span>`;
 
+// Stage 1: script -> scene + cast, no TTS. Recording happens against this cast.
+async function generate() {
+  const script = $('script').value.trim();
+  if (!script) return $('script').focus();
+  const data = await call('gen', 'analyzing script', '/api/audio/analyze',
+                          { script, project_id: project() });
+  if (!data) return;
+  plan = data;
+  showPlan(data);
+  $('go').disabled = false;
+  $('go').title = '';
+}
+
+// Stage 2: the generated cast + any recorded voices -> audio, captions, cue sheet
 async function render() {
   const script = $('script').value.trim();
   if (!script) return $('script').focus();
+  const data = await call('go', 'rendering', '/api/audio/render',
+    { script, music: $('music').checked, project_id: project(), scene: plan?.scene });
+  if (!data) return;
+  showPlan(data);
+  showOutput(data);
+}
 
-  $('go').disabled = true;
+async function call(btn, verb, path, body) {
+  $(btn).disabled = true;
   $('error').hidden = true;
   const started = Date.now();
   timer = setInterval(() => {
     const s = Math.round((Date.now() - started) / 1000);
-    $('status').innerHTML = `<span class="spin"></span> rendering… ${s}s`;
+    $('status').innerHTML = `<span class="spin"></span> ${verb}… ${s}s`;
   }, 250);
 
   try {
-    const res = await fetch(API + '/api/audio/render', {
+    const res = await fetch(API + path, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ script, music: $('music').checked })
+      body: JSON.stringify(body)
     });
     // Read as text first: a crashed/timed-out worker returns an empty body,
     // and res.json() would only say "Unexpected end of JSON input".
@@ -252,28 +333,31 @@ async function render() {
         `Server returned HTTP ${res.status} with an empty body. Check the uvicorn terminal for the traceback.`
       );
     }
-    show(data);
     $('status').textContent = `done in ${Math.round((Date.now() - started) / 1000)}s`;
+    return data;
   } catch (err) {
     $('status').textContent = '';
-    $('errTitle').textContent = 'Render failed';
+    $('errTitle').textContent = verb === 'rendering' ? 'Render failed' : 'Generate failed';
     $('errBody').textContent = err.message.includes('Failed to fetch')
       ? 'Could not reach the server. Is uvicorn still running on this port?'
       : err.message;
     $('error').hidden = false;
+    return null;
   } finally {
     clearInterval(timer);
-    $('go').disabled = false;
+    $(btn).disabled = false;
   }
 }
 
-function show(d) {
-  cues = d.captions || [];
+function showPlan(d) {
   const s = d.scene || {};
+  cues = d.captions || cues;
 
   $('meta').innerHTML = [
-    `${d.duration}s`, `${cues.length} lines`, `${(s.characters || []).length} characters`,
-    `${(d.cue_sheet || []).length} beats`, d.has_background ? 'background bed' : 'speech only',
+    d.duration ? `${d.duration}s` : `${(s.turns || []).length} lines`,
+    `${(s.characters || []).length} characters`,
+    d.cue_sheet ? `${d.cue_sheet.length} beats` : '',
+    d.duration ? (d.has_background ? 'background bed' : 'speech only') : 'not rendered yet',
     s.language || ''
   ].filter(Boolean).map(t => `<span>${esc(t)}</span>`).join('');
 
@@ -286,18 +370,34 @@ function show(d) {
 
   // --- cast ---
   $('cast').innerHTML = '<div class="cast">' + (s.characters || []).map(c => {
-    const tags = [c.gender, c.age_range, c.accent_hint, c.personality_tone]
-      .filter(t => t && t !== 'unspecified')
-      .map(t => `<span class="tag">${esc(String(t).replace(/_/g, ' '))}</span>`).join('');
-    const lines = cues.filter(x => x.speaker === c.name).length;
+    // a recorded voice replaces the inferred attributes: they were only ever a guess
+    // at who to sound like, and the real recording settles it
+    const cloned = d.voice_sources?.[c.id] === 'user_recorded';
+    const tags = cloned
+      ? '<span class="tag cloned">🎙 custom voice</span>'
+      : [c.gender, c.age_range, c.accent_hint, c.personality_tone]
+          .filter(t => t && t !== 'unspecified')
+          .map(t => `<span class="tag">${esc(String(t).replace(/_/g, ' '))}</span>`).join('');
+    const lines = (cues.length ? cues : s.turns || []).filter(x => x.speaker === c.name).length;
     return `<div class="person">
       <div class="top"><span class="name">${esc(c.name || c.id)}</span>${tags}
-        <span class="tag">${lines} line${lines === 1 ? '' : 's'}</span></div>
-      ${c.description ? `<div class="desc">${esc(c.description)}</div>` : ''}
+        <span class="tag">${lines} line${lines === 1 ? '' : 's'}</span>
+        <button class="mic" data-who="${esc(c.name || c.id)}" data-cloned="${cloned}"
+                title="Record this character's voice">🎙</button></div>
+      ${c.description && !cloned ? `<div class="desc">${esc(c.description)}</div>` : ''}
       <div class="vid">voice_id ${esc(d.voices?.[c.id] || '—')}</div>
     </div>`;
   }).join('') + '</div>';
+  [...$('cast').querySelectorAll('.mic')].forEach(b =>
+    b.onclick = () => openMic(b.dataset.who, b.dataset.cloned === 'true'));
 
+  $('empty').hidden = true;
+  $('result').hidden = false;
+}
+
+function showOutput(d) {
+  const s = d.scene || {};
+  cues = d.captions || [];
   $('player').src = API + d.audio_url;
 
   // --- captions ---
@@ -329,8 +429,117 @@ function show(d) {
     ['captions.srt', d.srt_url], ['scene.json', d.data_url]
   ].filter(([, u]) => u).map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
 
-  $('empty').hidden = true;
-  $('result').hidden = false;
+  $('output').hidden = false;
+}
+
+// --- voice recording -> IVC clone (prd.md §3.3) ---
+const MIN_SAMPLE_S = 15;
+let rec = null, chunks = [], blob = null, who = '', tick = null, t0 = 0;
+
+function openMic(name, cloned) {
+  who = name; blob = null;
+  $('micWho').textContent = name;
+  $('micConsent').checked = false;
+  $('micSave').disabled = true;
+  $('micDrop').hidden = !cloned;
+  $('micPlay').hidden = true;
+  $('micClock').textContent = '0.0 s';
+  say('');
+  $('mic').showModal();
+}
+const say = (t, bad) => { $('micMsg').textContent = t; $('micMsg').classList.toggle('bad', !!bad); };
+$('micClose').onclick = () => { if (rec?.state === 'recording') rec.stop(); $('mic').close(); };
+$('micConsent').onchange = () => { $('micSave').disabled = !(blob && $('micConsent').checked); };
+
+$('micRec').onclick = async () => {
+  if (rec?.state === 'recording') return rec.stop();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (e) {
+    return say('No microphone access. Browsers only allow it over https or on localhost.', true);
+  }
+  chunks = [];
+  rec = new MediaRecorder(stream);
+  rec.ondataavailable = e => chunks.push(e.data);
+  rec.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop());
+    clearInterval(tick);
+    $('micDot').hidden = true;
+    $('micRec').textContent = 'Record again';
+    const b = new Blob(chunks, { type: rec.mimeType });
+    const bad = await checkSample(b);
+    if (bad) { blob = null; $('micSave').disabled = true; return say(bad, true); }
+    blob = b;
+    $('micPlay').src = URL.createObjectURL(b);
+    $('micPlay').hidden = false;
+    $('micSave').disabled = !$('micConsent').checked;
+    say('Sounds usable. Tick the consent box, then save.');
+  };
+  rec.start();
+  t0 = Date.now();
+  $('micDot').hidden = false;
+  $('micRec').textContent = 'Stop';
+  say('');
+  tick = setInterval(() => { $('micClock').textContent = ((Date.now() - t0) / 1000).toFixed(1) + ' s'; }, 100);
+};
+
+// Client-side gates, so a hopeless sample never costs a cloning call
+async function checkSample(b) {
+  let buf;
+  try {
+    buf = await new AudioContext().decodeAudioData(await b.arrayBuffer());
+  } catch { return 'Could not read that recording — try again.'; }
+  if (buf.duration < MIN_SAMPLE_S) return `Only ${buf.duration.toFixed(1)} s — record at least ${MIN_SAMPLE_S} s.`;
+  const d = buf.getChannelData(0);
+  let peak = 0, sum = 0;
+  for (let i = 0; i < d.length; i += 16) { const v = Math.abs(d[i]); peak = Math.max(peak, v); sum += v * v; }
+  const rms = Math.sqrt(sum / (d.length / 16));
+  if (rms < 0.005) return 'That is almost silent — check the right microphone is selected.';
+  if (peak > 0.99) return 'That is clipping — move back from the mic or lower the input gain.';
+  return '';
+}
+
+$('micSave').onclick = async () => {
+  if (!blob || !$('micConsent').checked) return;
+  $('micSave').disabled = true;
+  say('cloning…');
+  const form = new FormData();
+  form.append('project_id', project());
+  form.append('character_name', who);
+  form.append('consent', 'true');
+  form.append('audio', blob, 'sample.webm');
+  try {
+    const res = await fetch(API + '/api/voices/clone', { method: 'POST', body: form });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(data?.detail || `HTTP ${res.status}`);
+    $('mic').close();
+    setSource(who, 'user_recorded', data.voice_id);
+    $('status').textContent = `${who}: custom voice ready — hit Render to hear it`;
+  } catch (e) {
+    say(e.message, true);
+    $('micSave').disabled = false;
+  }
+};
+
+$('micDrop').onclick = async () => {
+  await fetch(`${API}/api/voices/${encodeURIComponent(project())}/${encodeURIComponent(who)}`,
+              { method: 'DELETE' }).catch(() => {});
+  $('mic').close();
+  setSource(who, 'library_match', null);
+  $('status').textContent = `${who}: back to a library voice — hit Render to hear it`;
+};
+
+// Repaint the card in place. Re-running Generate would be a second LLM call, and worse,
+// could hand back a different cast than the one just recorded against.
+function setSource(name, source, voiceId) {
+  if (!plan) return;
+  const c = (plan.scene.characters || []).find(x => (x.name || x.id) === name);
+  if (!c) return;
+  plan.voice_sources[c.id] = source;
+  if (voiceId) plan.voices[c.id] = voiceId;
+  else delete plan.voices[c.id];  // resolved fresh at render time
+  showPlan(plan);
 }
 
 function highlight() {
