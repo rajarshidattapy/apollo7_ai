@@ -9,7 +9,10 @@ generator-ready revision instructions.
 
 - Accepts an uploaded video or a signed HTTPS video URL.
 - Validates videos up to 60 seconds.
-- Processes a 60-second video as six sequential 10-second windows.
+- Normalizes a video once, runs one full-video TRIBE pass, and scores its
+  timeline as six 10-second windows.
+- Uses A40-native BF16 inference and batches three V-JEPA clips per GPU step by
+  default, with automatic CUDA out-of-memory fallback to a smaller batch.
 - Loads TRIBE/V-JEPA once and serializes GPU jobs through one worker.
 - Returns an asynchronous job ID immediately.
 - Produces a 0–1 `overall_score`, a 0–100 `engagement_score`, dimension
@@ -285,6 +288,11 @@ tmux attach -t tribe
 
 Only one Uvicorn worker is allowed. Multiple workers would load multiple model
 copies onto the same GPU and likely exhaust VRAM.
+
+`TRIBE_VIDEO_BATCH_SIZE=3` is tuned conservatively for an A40. Increase it only
+after measuring peak VRAM, or lower it if the Pod shares its GPU with another
+workload. `TRIBE_VIDEO_PRECISION=bf16` is the A40 performance default; use
+`fp32` only when comparing numerical output against the upstream reference.
 
 ### 7. Verify
 
