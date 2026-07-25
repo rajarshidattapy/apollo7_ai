@@ -98,6 +98,10 @@ class LocalJobClient:
             prompt_version=parameters["prompt_version"],
             secret_scope=self.settings.secret_scope,
             secret_key=self.settings.secret_key,
+            # Local mode uses OPENAI_API_KEY directly — no Databricks App proxy.
+            openai_proxy_url="",
+            openai_proxy_app_name="",
+            proxy_token_key="worker_proxy_token",
             attempts=self.settings.openai_attempts,
             concurrency=self.settings.openai_concurrency,
         )
