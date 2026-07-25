@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.coverage
+.env
+.env.local
+.pytest_cache/
+.ruff_cache/
+.venv*/
+.local-volume/
+build/
+dist/
+*.egg-info/
+.databricks/

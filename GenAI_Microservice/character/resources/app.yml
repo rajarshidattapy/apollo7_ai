@@ -1,0 +1,27 @@
+resources:
+  apps:
+    character_app:
+      name: ${var.app_name}
+      description: Trusted-backend API for character normalization and angle-grid jobs.
+      source_code_path: ..
+      compute_size: MEDIUM
+      permissions:
+        - service_principal_name: ${var.trusted_backend_service_principal_name}
+          level: CAN_USE
+      resources:
+        - name: character-generation-job
+          description: Durable character generation workflow.
+          job:
+            id: ${resources.jobs.character_generation.id}
+            permission: CAN_MANAGE_RUN
+        - name: character-assets
+          description: Governed source and output assets.
+          uc_securable:
+            securable_type: VOLUME
+            securable_full_name: ${var.catalog_name}.${resources.schemas.character_schema.name}.${resources.volumes.character_assets.name}
+            permission: WRITE_VOLUME
+        - name: analytics-warehouse
+          description: Existing warehouse for character observability queries.
+          sql_warehouse:
+            id: ${var.warehouse_id}
+            permission: CAN_USE
