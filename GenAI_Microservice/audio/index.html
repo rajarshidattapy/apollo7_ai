@@ -134,6 +134,9 @@
         <h2 style="margin-top:20px">Captions</h2>
         <div class="cues" id="cues"></div>
 
+        <h2 style="margin-top:20px">Sound design</h2>
+        <table id="sound"></table>
+
         <h2 style="margin-top:20px">Image cue sheet</h2>
         <table id="beats"></table>
 
@@ -314,8 +317,16 @@ function show(d) {
       `<tr><td>${b.beat_id}</td><td>${b.scene_id}</td><td>${b.start.toFixed(2)}s</td><td>${b.end.toFixed(2)}s</td></tr>`
     ).join('');
 
+  const cs = d.sound_cues || [];
+  $('sound').innerHTML = cs.length
+    ? '<tr><th>at</th><th>type</th><th>anchor</th><th>prompt</th></tr>' + cs.map(c =>
+        `<tr><td>${(c.at ?? 0).toFixed(2)}s</td><td>${esc(c.type)}</td>` +
+        `<td>${esc(c.anchor_line_id ?? '')}</td><td>${esc(c.prompt)}</td></tr>`).join('')
+    : '<tr><td>no cues — background off or unavailable</td></tr>';
+
   $('links').innerHTML = [
-    ['audio.wav', d.audio_url], ['captions.srt', d.srt_url], ['scene.json', d.data_url]
+    ['final_mix.wav', d.audio_url], ['dialogue.wav', d.dialogue_url], ['background.wav', d.background_url],
+    ['captions.srt', d.srt_url], ['scene.json', d.data_url]
   ].filter(([, u]) => u).map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
 
   $('empty').hidden = true;

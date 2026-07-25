@@ -106,6 +106,12 @@ DUCK_RELEASE_MS = 160
 ENV_BLOCK_MS = 5  # envelope resolution
 EDGE_FADE_MS = 4  # de-click the start/end of each rendered line
 
+EVENT_RMS = 12_000  # discrete SFX sit above the ambience bed so they read as events
+# Events are only lightly ducked: a crash under the line describing it has to be heard,
+# which is the whole reason it was cued. Ambience is what gets pushed out of the way.
+EVENT_DUCK_UNDER, EVENT_DUCK_GAP = 0.55, 1.0
+CROSSFADE_S = 1.5  # overlap between one scene's ambience and the next
+
 SFX_MODEL = "eleven_text_to_sound_v2"  # the only model that supports loop=true
 SFX_MAX_S = 30.0  # hard API ceiling per generation
 SFX_PROMPT_INFLUENCE = 0.6  # above the 0.3 default: follow the scene's ambience description closely
@@ -150,6 +156,32 @@ language and script - never translate or transliterate.
 "background" is the continuous ambience bed for the whole piece, as one prompt-ready
 sentence describing the environment (e.g. "heavy rain on a tin roof, distant thunder").
 Describe sound, not music. Never invent a gender or ethnicity the text doesn't support."""
+
+
+DESIGN_SYSTEM = """You are a sound designer and script supervisor for an audio drama.
+
+You get the script's lines, each with an id, its scene, its speaker, and its text.
+
+1. ORDER. Each scene gives you its narration and its dialogue as two SEPARATE lists. Their
+   true interleaving was lost upstream and you must rebuild it from the content — do not
+   simply concatenate the two lists. Return every line id exactly once, in the order a
+   listener should hear them, scene by scene.
+   Narration that establishes a place or time opens the scene. Narration that reacts to
+   something said ("He didn't answer", "She looked away") comes AFTER the line it reacts to.
+   A shout or warning during an action comes BEFORE the narration describing what happened.
+   Example — a scene with narration [n3 "He didn't answer."] and dialogue [7 "It's cancer.",
+   8 "Which stage?"] is heard as: 7, n3, 8. Reason about each line the same way.
+
+2. SOUND DESIGN. Propose the background track as cues anchored to line ids:
+   - type "ambience": the continuous bed for a stretch of the story. One per distinct
+     location or mood - a handful for the whole piece, not one per line. It plays from its
+     anchor line until the next ambience cue starts. Describe a steady, loopable
+     environment, never a one-off noise.
+   - type "event": a discrete sound at a moment - a door, an impact, a rumble. Anchor it to
+     the line whose action it belongs to and give it a short duration. Use these sparingly,
+     only where the text names a physical event.
+   Prompts describe sound only: no music genre words, no speech, no dialogue.
+   Anchor every cue to a line id that exists."""
 
 
 def _obj(props: dict) -> dict:
@@ -244,13 +276,15 @@ def from_screenplay(data: dict) -> dict:
 
     turns: list[dict] = []
 
-    def add(scene_id: int, name: str, text: str, emotion: str, intensity: float, subtext: str) -> None:
+    def add(scene_id: int, name: str, text: str, emotion: str, intensity: float, subtext: str,
+            line_id: str = "") -> None:
         if not (text or "").strip():
             return
         emotion = map_emotion(emotion)
         turns.append(
             {
                 "turn_id": len(turns) + 1,
+                "line_id": str(line_id or len(turns) + 1),
                 "scene_id": scene_id,
                 "character_id": cid(name),
                 "text": text.strip(),
@@ -277,6 +311,7 @@ def from_screenplay(data: dict) -> dict:
                 n.get("emotional_state") or n.get("tone_cue"),
                 intensity,
                 tags(n.get("tone_cue")),
+                n.get("id", ""),
             )
         for d in sc.get("dialogue") or []:
             # `text` is the spoken words; the bracket tags in `formatted_line` are only
@@ -288,6 +323,7 @@ def from_screenplay(data: dict) -> dict:
                 d.get("emotional_state") or d.get("tone_cue"),
                 intensity,
                 tags(d.get("tone_cue"), d.get("cognitive_beat"), d.get("reaction")),
+                d.get("id", ""),
             )
 
     mood = ", ".join(filter(None, [analysis.get("primary_genre"), *(analysis.get("dominant_emotions") or [])]))
@@ -315,6 +351,90 @@ def _as_screenplay(script: str) -> dict | None:
     if isinstance(data, dict) and (data.get("screenplay") or data.get("scenes")):
         return data
     return None
+
+
+DESIGN_SCHEMA = _obj(
+    {
+        "order": {"type": "array", "items": {"type": "string"}},
+        "cues": {
+            "type": "array",
+            "items": _obj(
+                {
+                    "type": {"type": "string", "enum": ["ambience", "event"]},
+                    "prompt": {"type": "string"},
+                    "anchor_line_id": {"type": "string"},
+                    "duration_seconds": {"type": "number"},
+                }
+            ),
+        },
+    }
+)
+
+
+def plan_sound(scene: dict) -> dict:
+    """Stage C — one LLM call returning the line order and the background cue list."""
+    # Grouped per scene with narration and dialogue kept apart: handing over one
+    # pre-flattened list invites the model to echo it back instead of interleaving.
+    scenes: dict[int, dict] = {}
+    for t in scene["turns"]:
+        sid = t.get("scene_id", 1)
+        group = scenes.setdefault(sid, {"scene": sid, "narration": [], "dialogue": []})
+        entry = {"id": t["line_id"], "text": t["text"]}
+        if t.get("speaker") == "Narrator":
+            group["narration"].append(entry)
+        else:
+            group["dialogue"].append({**entry, "speaker": t.get("speaker", "")})
+    lines = [scenes[k] for k in sorted(scenes)]
+    r = httpx.post(
+        "https://api.openai.com/v1/chat/completions",
+        headers={"Authorization": f"Bearer {OPENAI_KEY}"},
+        json={
+            "model": OPENAI_MODEL,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {"name": "sound_design", "strict": True, "schema": DESIGN_SCHEMA},
+            },
+            "temperature": 0.2,
+            "messages": [
+                {"role": "system", "content": DESIGN_SYSTEM},
+                {
+                    "role": "user",
+                    "content": json.dumps(
+                        {"title": scene.get("title"), "mood": scene.get("scene_mood"), "scenes": lines},
+                        ensure_ascii=False,
+                    ),
+                },
+            ],
+        },
+        timeout=180,
+    )
+    r.raise_for_status()
+    return json.loads(r.json()["choices"][0]["message"]["content"])
+
+
+def apply_order(turns: list[dict], order: list[str]) -> list[dict]:
+    """Stage A — reorder lines *within* each scene by the resolved order.
+
+    Scenes stay in sequence and keep their own lines: the resolver is only trusted to
+    interleave narration with dialogue, not to move a line into another scene or drop
+    it. A line the resolver omitted keeps the position it originally followed.
+    """
+    rank = {lid: i for i, lid in enumerate(dict.fromkeys(order))}
+    missing = [t["line_id"] for t in turns if t["line_id"] not in rank]
+    if missing:
+        print(f"[stageA] {len(missing)} line(s) absent from the resolved order; keeping their place")
+
+    ordered: list[dict] = []
+    for scene_id in dict.fromkeys(t.get("scene_id", 1) for t in turns):
+        group, last = [], -1.0
+        for turn in (t for t in turns if t.get("scene_id", 1) == scene_id):
+            if turn["line_id"] in rank:
+                last = float(rank[turn["line_id"]])
+            else:
+                last += 1e-3  # sits just after whatever it originally followed
+            group.append((last, turn))
+        ordered += [t for _, t in sorted(group, key=lambda pair: pair[0])]
+    return ordered
 
 
 def extract(script: str) -> dict:
@@ -402,6 +522,7 @@ def _extract_naive(script: str) -> dict:
             turns.append(
                 {
                     "turn_id": len(turns) + 1,
+                    "line_id": str(len(turns) + 1),
                     "scene_id": scene_id,
                     "character_id": char_id(speaker),
                     "text": sentence,
@@ -568,16 +689,15 @@ def tts(text: str, voice_id: str, settings: dict) -> bytes:
     return r.content
 
 
-def background_bed(prompt: str, length_ms: int) -> bytes:
-    """One continuous background bed for the whole runtime (prd.md §6).
+def sound_effect(prompt: str, seconds: float, loop: bool = False) -> bytes:
+    """Text-to-Sound-Effects, cached by prompt+duration+loop (generation is billed per call).
 
-    Uses Text-to-Sound-Effects, which caps a generation at 30s — so anything longer
-    is generated as a seamless loop (`loop=true`) and repeated by _fit().
-    Cached by prompt+duration; generation is billed per call.
+    A generation caps at 30s, so ambience longer than that is produced as a seamless
+    loop (`loop=true`) and tiled by _fit().
     """
-    seconds = round(max(0.5, min(SFX_MAX_S, length_ms / 1000)), 1)
-    key = hashlib.sha256(f"{prompt}|{seconds}".encode()).hexdigest()[:16]
-    path = _dir(CACHE) / f"bed_{key}.pcm"
+    seconds = round(max(0.5, min(SFX_MAX_S, seconds)), 1)
+    key = hashlib.sha256(f"{prompt}|{seconds}|{loop}".encode()).hexdigest()[:16]
+    path = _dir(CACHE) / f"sfx_{key}.pcm"
     if path.exists():
         return path.read_bytes()
     r = httpx.post(
@@ -587,7 +707,7 @@ def background_bed(prompt: str, length_ms: int) -> bytes:
         json={
             "text": prompt,
             "model_id": SFX_MODEL,
-            "loop": True,
+            "loop": loop,
             "duration_seconds": seconds,
             "prompt_influence": SFX_PROMPT_INFLUENCE,
         },
@@ -597,13 +717,29 @@ def background_bed(prompt: str, length_ms: int) -> bytes:
     try:
         path.write_bytes(r.content)
     except OSError as exc:
-        print(f"[stage6] could not cache bed ({exc}); continuing")
+        print(f"[stage6] could not cache sfx ({exc}); continuing")
     return r.content
+
+
+def background_bed(prompt: str, length_ms: int) -> bytes:
+    """Fallback for scripts with no sound design: one bed for the whole runtime."""
+    return sound_effect(prompt, length_ms / 1000, loop=True)
 
 
 # --------------------------------------------------------------------------
 # stage 7 — mix (pure stdlib)
 # --------------------------------------------------------------------------
+
+
+def gap_ms(turn: dict) -> int:
+    """Pause after a line: its pace, plus room for a beat the script asks for."""
+    ms = PAUSE_MS.get(str(turn.get("pace") or ""), 250)
+    subtext = str(turn.get("subtext") or "").lower()
+    if any(w in subtext for w in ("pause", "hesitat", "sigh", "gulp")):
+        ms += 250
+    if turn.get("text", "").rstrip().endswith(("...", "…", "—", "-")):
+        ms += 200
+    return ms
 
 
 def silence(ms: int) -> bytes:
@@ -663,7 +799,7 @@ def normalize(pcm: bytes, target: int = SPEECH_PEAK, max_gain: float = 8.0) -> b
     return audioop.mul(pcm, 2, min(max_gain, target / peak))
 
 
-def level_bed(pcm: bytes) -> bytes:
+def level_bed(pcm: bytes, target: int = BED_RMS) -> bytes:
     """Level a bed by RMS so its *perceived* loudness is predictable.
 
     Peak normalising ambience is wrong: a single transient (a brake screech, a
@@ -673,29 +809,90 @@ def level_bed(pcm: bytes) -> bytes:
     """
     rms = audioop.rms(pcm, 2) or 1
     peak = audioop.max(pcm, 2) or 1
-    return audioop.mul(pcm, 2, min(BED_MAX_GAIN, BED_RMS / rms, BED_CEILING / (peak * DUCK_GAP)))
+    return audioop.mul(pcm, 2, min(BED_MAX_GAIN, target / rms, BED_CEILING / (peak * DUCK_GAP)))
+
+
+def _mix_into(track: bytearray, pcm: bytes, offset: int) -> None:
+    """Layer pcm into track at a byte offset, clipped to the track's bounds."""
+    offset = max(0, offset) & ~1
+    pcm = pcm[: len(track) - offset]
+    if pcm:
+        track[offset : offset + len(pcm)] = audioop.add(bytes(track[offset : offset + len(pcm)]), pcm, 2)
+
+
+def build_background(cues: list[dict], anchors: dict[str, int], total: int) -> tuple[bytes, bytes]:
+    """Stage E — ambience beds crossfaded at their boundaries, plus discrete event SFX.
+
+    `anchors` maps line_id -> byte offset of that line's rendered audio, so every cue
+    lands against the real timeline rather than an estimate. The two layers come back
+    separately because they are ducked by different amounts (see EVENT_DUCK_UNDER).
+    """
+    track, events = bytearray(total), bytearray(total)
+    at = lambda cue: anchors.get(str(cue.get("anchor_line_id")), 0)  # noqa: E731
+    xf = int(SR * CROSSFADE_S) * 2
+
+    ambience = sorted((c for c in cues if c.get("type") == "ambience"), key=at)
+    for i, cue in enumerate(ambience):
+        start = at(cue) if i else 0  # the first bed opens the piece
+        end = at(ambience[i + 1]) if i + 1 < len(ambience) else total
+        span = min(total - start, end - start + xf)  # overlap the next bed for the crossfade
+        if span <= 0:
+            continue
+        try:
+            bed = sound_effect(cue["prompt"], span / 2 / SR, loop=True)
+        except Exception as exc:
+            print(f"[stageE] ambience {cue['prompt'][:40]!r} failed ({exc}); skipping")
+            continue
+        body = bytearray(level_bed(_fit(bed, span)))
+        if i:
+            _ramp(body, xf, True, 16)  # fade in over the previous bed's tail
+        if i + 1 < len(ambience):
+            _ramp(body, xf, False, 16)
+        _mix_into(track, bytes(body), start)
+
+    for cue in (c for c in cues if c.get("type") == "event"):
+        try:
+            clip = sound_effect(cue["prompt"], float(cue.get("duration_seconds") or 3))
+        except Exception as exc:
+            print(f"[stageE] event {cue['prompt'][:40]!r} failed ({exc}); skipping")
+            continue
+        _mix_into(events, edge_fade(level_bed(clip, EVENT_RMS), 20), at(cue))
+
+    return bytes(track), bytes(events)
 
 
 def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
-    """Bed looped to the speech length, ducked under speech regions, faded in/out.
-
-    Returned as its own stem so it can be exported and re-mixed downstream.
-    """
+    """Level a raw bed, tile it to the speech length, then duck it."""
     total = sum(len(pcm) for pcm, _ in segments)
     if not bed or not total:
         return b""
     # Level the generated bed FIRST: ambience comes back at wildly different
     # levels, and ducking a quiet bed by a fixed gain makes it inaudible.
-    fitted = level_bed(_fit(bed, total))
+    return duck_track(segments, level_bed(_fit(bed, total)))
+
+
+def duck_track(
+    segments: list[tuple[bytes, bool]],
+    fitted: bytes,
+    under: float = DUCK_UNDER,
+    gap: float = DUCK_GAP,
+) -> bytes:
+    """Duck an already-built, already-levelled full-length background track.
+
+    Returned as its own stem so it can be exported and re-mixed downstream.
+    """
+    total = sum(len(pcm) for pcm, _ in segments)
+    if not fitted or not total:
+        return b""
 
     # Per-segment target gains, as (end_byte, gain) boundaries.
     bounds, pos = [], 0
     for pcm, is_speech in segments:
         pos += len(pcm)
-        bounds.append((pos, DUCK_UNDER if is_speech else DUCK_GAP))
+        bounds.append((pos, under if is_speech else gap))
 
     block = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)
-    span = DUCK_GAP - DUCK_UNDER
+    span = gap - under
     down = span * ENV_BLOCK_MS / DUCK_ATTACK_MS  # max gain change per block
     up = span * ENV_BLOCK_MS / DUCK_RELEASE_MS
     out, gain, i = [], bounds[0][1], 0
@@ -777,21 +974,36 @@ def build_cue_sheet(cues: list[dict]) -> list[dict]:
 def render_script(script: str, music: bool = True, job: str | None = None) -> dict:
     job = job or hashlib.sha256(f"{script}{time.time()}".encode()).hexdigest()[:12]
     scene = extract(script)
-    voices = cast(scene.get("characters", []))
     names = {c["id"]: c.get("name", c["id"]) for c in scene.get("characters", [])}
+    for t in scene["turns"]:
+        t.setdefault("line_id", str(t.get("turn_id", 0)))
+        t["speaker"] = names.get(t.get("character_id"), "Narrator")
 
+    # [A]+[C] one call resolves the playback order and designs the background track
+    design: dict = {"order": [], "cues": []}
+    if music and OPENAI_KEY:
+        try:
+            design = plan_sound(scene)
+            scene["turns"] = apply_order(scene["turns"], design.get("order") or [])
+        except Exception as exc:
+            print(f"[stageC] sound design unavailable ({exc}); falling back to a single bed")
+            design = {"order": [], "cues": []}
+
+    # [B] voice track
+    voices = cast(scene.get("characters", []))
     segments: list[tuple[bytes, bool]] = []
     cues: list[dict] = []
     for turn in scene["turns"]:
         text, settings = prosody(turn)
         pcm = edge_fade(tts(text, voices.get(turn.get("character_id"), DEFAULT_VOICE), settings))
         segments.append((pcm, True))
-        segments.append((silence(PAUSE_MS.get(turn.get("pace"), 250)), False))
+        segments.append((silence(gap_ms(turn)), False))
         cues.append(
             {
                 "turn_id": turn.get("turn_id", len(cues) + 1),
+                "line_id": turn["line_id"],
                 "scene_id": turn.get("scene_id", 1),
-                "speaker": names.get(turn.get("character_id"), "Narrator"),
+                "speaker": turn["speaker"],
                 "text": turn["text"],
                 "language": turn.get("language") or scene.get("language", ""),
                 "emotion": turn.get("emotion", "neutral"),
@@ -800,30 +1012,58 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
             }
         )
 
-    for cue, (start, end) in zip(cues, timeline(segments)):
+    spans = timeline(segments)
+    for cue, (start, end) in zip(cues, spans):
         cue["start"], cue["end"] = start, end
 
-    total_ms = int(sum(len(p) for p, _ in segments) / 2 / SR * 1000)
-    bed, bed_prompt = b"", ""
-    if music and total_ms:
-        try:
-            ambience = (
-                scene.get("background") or scene.get("background_suggestion") or scene.get("scene_mood") or "calm room"
-            )
-            bed_prompt = f"{ambience}. Continuous ambient background loop, steady and unobtrusive, no speech."
-            bed = background_bed(bed_prompt, total_ms)
-        except Exception as exc:
-            bed_prompt = ""
-            print(f"[stage6] background unavailable ({exc}); rendering speech only")
+    # [D] anchor each sound cue to the real rendered timeline
+    anchors = {c["line_id"]: int(c["start"] * SR) * 2 for c in cues}
+    total = sum(len(p) for p, _ in segments)
 
-    _, background, mixed = stems(segments, bed)
+    # [E] background track
+    ambience_raw, events_raw, sound_cues = b"", b"", []
+    if music and total:
+        try:
+            if design.get("cues"):
+                sound_cues = design["cues"]
+                ambience_raw, events_raw = build_background(sound_cues, anchors, total)
+            else:
+                ambience = scene.get("background") or scene.get("scene_mood") or "quiet room tone"
+                prompt = f"{ambience}. Continuous ambient background loop, steady and unobtrusive, no speech."
+                sound_cues = [{"type": "ambience", "prompt": prompt, "anchor_line_id": cues[0]["line_id"]}]
+                ambience_raw = level_bed(_fit(background_bed(prompt, int(total / 2 / SR * 1000)), total))
+        except Exception as exc:
+            print(f"[stageE] background unavailable ({exc}); rendering speech only")
+
+    # [F] mix — ambience ducks hard under speech, events only lightly
+    speech = normalize(b"".join(pcm for pcm, _ in segments))
+    background = duck_track(segments, ambience_raw) if ambience_raw else b""
+    if events_raw:
+        ducked_events = duck_track(segments, events_raw, EVENT_DUCK_UNDER, EVENT_DUCK_GAP)
+        background = audioop.add(background, ducked_events, 2) if background else ducked_events
+        peak = audioop.max(background, 2)  # audioop.add clips; scale instead of distorting
+        if peak > 29_000:
+            background = audioop.mul(background, 2, 29_000 / peak)
+    mixed = speech
+    if background:
+        mixed = audioop.add(speech, background, 2)
+        peak = audioop.max(mixed, 2)
+        if peak > 31_000:
+            mixed = audioop.mul(mixed, 2, 31_000 / peak)
+
     duration = write_wav(OUT / f"{job}.wav", mixed)
+    write_wav(OUT / f"{job}_dialogue.wav", speech)
+    if background:
+        write_wav(OUT / f"{job}_background.wav", background)
+
+    for cue in sound_cues:  # report where each cue actually landed
+        cue["at"] = round(anchors.get(str(cue.get("anchor_line_id")), 0) / 2 / SR, 2)
 
     (OUT / f"{job}.srt").write_text(build_srt(cues), encoding="utf-8")
     beats = build_cue_sheet(cues)
     (OUT / f"{job}.json").write_text(
         json.dumps(
-            {"scene": scene, "voices": voices, "background_prompt": bed_prompt, "captions": cues, "cue_sheet": beats},
+            {"scene": scene, "voices": voices, "sound_cues": sound_cues, "captions": cues, "cue_sheet": beats},
             indent=2,
             ensure_ascii=False,
         ),
@@ -834,10 +1074,12 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
         "job": job,
         "duration": round(duration, 2),
         "audio_url": f"/out/{job}.wav",
+        "dialogue_url": f"/out/{job}_dialogue.wav",
+        "background_url": f"/out/{job}_background.wav" if background else None,
         "srt_url": f"/out/{job}.srt",
         "data_url": f"/out/{job}.json",
         "has_background": bool(background),
-        "background_prompt": bed_prompt,
+        "sound_cues": sound_cues,
         "scene": scene,
         "voices": voices,
         "captions": cues,

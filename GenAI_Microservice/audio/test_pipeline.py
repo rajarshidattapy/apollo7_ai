@@ -125,6 +125,68 @@ def main() -> None:
     assert "shed" in s["background"], s["background"]
     assert p.map_emotion("sorrowful") == "sad" and p.map_emotion("nonsense") == "neutral"
 
+    # --- two-track background: cues land on the real timeline ---
+    ids = ["a", "b", "c"]
+    anchors = {"a": 0, "b": 2 * p.SR * 2, "c": 2 * p.SR * 4}  # 0s, 2s, 4s
+    total = 2 * p.SR * 6  # 6 s
+    sfx_calls = []
+
+    def fake_sfx(prompt, seconds, loop=False):
+        sfx_calls.append((prompt, round(seconds, 1), loop))
+        return tone(int(seconds * 1000), 8000)
+
+    real, p.sound_effect = p.sound_effect, fake_sfx
+    try:
+        ambience_layer, events_layer = p.build_background(
+            [
+                {"type": "ambience", "prompt": "room", "anchor_line_id": "a"},
+                {"type": "ambience", "prompt": "street", "anchor_line_id": "c"},
+                {"type": "event", "prompt": "door slam", "anchor_line_id": "b", "duration_seconds": 1},
+            ],
+            anchors,
+            total,
+        )
+    finally:
+        p.sound_effect = real
+
+    assert len(ambience_layer) == len(events_layer) == total, "layers must match the dialogue length"
+    assert [c[2] for c in sfx_calls if c[0] != "door slam"] == [True, True], "ambience must loop"
+    assert ("door slam", 1.0, False) in sfx_calls, "events are one-shots, not loops"
+
+    win = 2 * int(p.SR * 0.2)
+    at = lambda t, s: audioop.rms(t[2 * int(p.SR * s):2 * int(p.SR * s) + win], 2)  # noqa: E731
+    assert at(events_layer, 2.1) > 0, "the event must land where it was anchored"
+    assert at(events_layer, 1.0) == 0, "events must not bleed outside their cue"
+    assert at(ambience_layer, 5.0) > 0, "the last ambience bed must run to the end"
+    # the crossfade means neither bed cuts out abruptly at the handover
+    assert 0.4 < at(ambience_layer, 4.2) / max(1, at(ambience_layer, 5.0)) < 2.5, "beds should cross-fade"
+
+    # an event landing under speech must stay audible; ambience there is pushed right down
+    speech_segs = [(tone(6000), True)]
+    ev = p.duck_track(speech_segs, events_layer[:2 * p.SR * 6], p.EVENT_DUCK_UNDER, p.EVENT_DUCK_GAP)
+    amb = p.duck_track(speech_segs, ambience_layer[:2 * p.SR * 6])
+    assert at(ev, 2.1) > 4 * at(amb, 2.1), "events must survive the duck that ambience does not"
+    assert audioop.max(audioop.add(ev, amb, 2), 2) <= 32767
+
+    # a partial order must not drop lines; an omitted line keeps the place it followed
+    order = p.apply_order(
+        [{"line_id": "1", "scene_id": 1}, {"line_id": "n1", "scene_id": 1}, {"line_id": "2", "scene_id": 1}],
+        ["n1", "1"],
+    )
+    assert [t["line_id"] for t in order] == ["n1", "2", "1"], [t["line_id"] for t in order]
+
+    # the resolver may interleave within a scene but must never move a line across scenes
+    two_scenes = [
+        {"line_id": "n1", "scene_id": 1}, {"line_id": "1", "scene_id": 1},
+        {"line_id": "n2", "scene_id": 2}, {"line_id": "2", "scene_id": 2},
+    ]
+    got = p.apply_order(two_scenes, ["n1", "2", "1", "n2"])  # deliberately cross-scene
+    assert [t["line_id"] for t in got] == ["n1", "1", "2", "n2"], [t["line_id"] for t in got]
+    assert [t["scene_id"] for t in got] == [1, 1, 2, 2], "scenes must stay contiguous and in order"
+
+    assert p.gap_ms({"pace": "fast"}) == 150
+    assert p.gap_ms({"pace": "fast", "subtext": "pauses"}) == 400, "a scripted beat lengthens the gap"
+
     print("ok")
 
 
