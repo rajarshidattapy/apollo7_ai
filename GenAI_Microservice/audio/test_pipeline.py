@@ -207,6 +207,34 @@ def main() -> None:
     assert p.snap_to_gap(60 * p.ENV_BLOCK, gapped) == 60 * p.ENV_BLOCK, "already in a gap: don't move"
     assert p.snap_to_gap(0, [True] * 200) == 0, "no gap within reach: stay put and duck instead"
 
+    # --- per-line loudness: fixed BEFORE concatenation, not at the mix ---
+    shout, sigh = tone(400, 26000), tone(400, 1200)  # what two ElevenLabs calls really differ by
+    assert audioop.rms(shout, 2) / audioop.rms(sigh, 2) > 20, "fixture must start inconsistent"
+    a, b = p.level_line(shout), p.level_line(sigh)
+    spread = p.gated_rms(a) / p.gated_rms(b)
+    assert 0.9 < spread < 1.11, f"lines must land within ~1 dB of each other, got {spread:.2f}x"
+    assert max(audioop.max(a, 2), audioop.max(b, 2)) <= p.LINE_TP, "true-peak ceiling"
+
+    # ...and the lead-in/tail silence every TTS clip carries must not skew the measurement
+    # (measured with a plain RMS over the spoken part, so the meter can't excuse the gate)
+    padded = p.silence(600) + tone(400, 8000) + p.silence(600)
+    spoken = p.level_line(padded)[2 * int(p.SR * 0.6):2 * int(p.SR * 1.0)]
+    ratio = audioop.rms(spoken, 2) / audioop.rms(p.level_line(tone(400, 8000)), 2)
+    assert 0.9 < ratio < 1.11, f"silence padding moved the level by {ratio:.2f}x — gate is not working"
+
+    # the mix stage must not undo it: one loud line can't set the gain for the whole track
+    assert p.normalize(shout + sigh, p.LINE_TP, max_gain=1.0) == shout + sigh, "peak guard only, no lift"
+
+    # --- distance is a tagged effect: attenuation AND an HF roll-off, nothing else ---
+    hiss = b"".join((7000 if i % 4 < 2 else -7000).to_bytes(2, "little", signed=True)
+                    for i in range(p.SR // 4))  # 6 kHz, well above the 2.5 kHz corner
+    rumble = tone(250, 7000)  # 240 Hz, well below it
+    keeps = lambda src: audioop.rms(p.distant(src), 2) / audioop.rms(src, 2)  # noqa: E731
+    assert keeps(rumble) < 1.0, "a distant source must be quieter"
+    assert keeps(hiss) < 0.5 * keeps(rumble), "distance must eat highs harder than lows"
+    assert p._far({}, hiss) == hiss, "an untagged cue is never touched"
+    assert p._far({"perceived_distance": "far"}, rumble) != rumble, "a tagged cue is"
+
     # a partial order must not drop lines; an omitted line keeps the place it followed
     order = p.apply_order(
         [{"line_id": "1", "scene_id": 1}, {"line_id": "n1", "scene_id": 1}, {"line_id": "2", "scene_id": 1}],

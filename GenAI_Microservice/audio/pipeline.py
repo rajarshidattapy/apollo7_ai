@@ -9,9 +9,11 @@ ffmpeg/pydub are not required.
 
 from __future__ import annotations
 
+import array
 import audioop  # ponytail: stdlib mixer, removed in Python 3.13 — swap for numpy/pydub if you upgrade
 import hashlib
 import json
+import math
 import os
 import re
 import time
@@ -90,6 +92,14 @@ def map_emotion(word: str | None) -> str:
     return w if w in EMOTION else EMOTION_ALIASES.get(w, "neutral")
 
 SPEECH_PEAK = 29_000  # ~-1 dBFS
+# Every generation is levelled on its own, BEFORE anything is concatenated or mixed:
+# ElevenLabs does not hold loudness across calls, so a shouted line and a sorrowful one
+# come back genuinely different, and normalising only the finished mix keeps every one
+# of those jumps. These are the per-line reference levels (roughly -16 LUFS / -1.5 dBTP).
+LINE_RMS = 5_000
+LINE_TP = 27_600
+LINE_MAX_GAIN = 12.0
+LOUDNESS_GATE = 0.1  # ignore blocks >20 dB below the loudest, as R128's gating does
 BED_RMS = 7_000  # beds are levelled by RMS (~-13 dBFS), not peak: one transient in the
 BED_CEILING = 26_000  # ambience would otherwise drag the whole bed inaudibly quiet.
 # The ceiling is the post-duck peak allowance, leaving headroom for the speech on top.
@@ -108,8 +118,14 @@ DUCK_RELEASE_MS = 250
 # already-complete on the word, the way a real ducker's lookahead does.
 DUCK_LOOKAHEAD_MS = DUCK_ATTACK_MS
 ENV_BLOCK_MS = 20  # speech-activity + envelope resolution
+ENV_BLOCK = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)  # ...the same block, in bytes
 SPEECH_GATE = 400  # RMS above which a block counts as speech (~-38 dBFS)
 EDGE_FADE_MS = 4  # de-click the start/end of each rendered line
+
+# "Far away" is a directorial choice, never an accident of un-levelled audio: it is applied
+# only to lines and cues Stage C tagged. Air eats highs long before it eats level.
+DISTANCE_DB = -8.0
+DISTANCE_LOWPASS_HZ = 2500
 
 EVENT_RMS = 12_000  # discrete SFX sit above the ambience bed so they read as events
 # An event is spectrally denser than ambience, so it masks speech harder at the same gain.
@@ -189,7 +205,14 @@ You get the script's lines, each with an id, its scene, its speaker, and its tex
      the line whose action it belongs to and give it a short duration. Use these sparingly,
      only where the text names a physical event.
    Prompts describe sound only: no music genre words, no speech, no dialogue.
-   Anchor every cue to a line id that exists."""
+   Anchor every cue to a line id that exists.
+
+3. DISTANCE. Something is "far" only when the script puts the source away from the
+   listener - a shout from across a valley, a voice through a wall, a rumble from up the
+   hill. Put those line ids in "distant_line_ids", and set a cue's "perceived_distance"
+   to "far" for the same reason; otherwise "near".
+   Use it sparingly. Every untagged line is heard at the same reference level, and that
+   is deliberate: distance is a directorial choice, not the default."""
 
 
 def _obj(props: dict) -> dict:
@@ -364,6 +387,7 @@ def _as_screenplay(script: str) -> dict | None:
 DESIGN_SCHEMA = _obj(
     {
         "order": {"type": "array", "items": {"type": "string"}},
+        "distant_line_ids": {"type": "array", "items": {"type": "string"}},
         "cues": {
             "type": "array",
             "items": _obj(
@@ -372,6 +396,7 @@ DESIGN_SCHEMA = _obj(
                     "prompt": {"type": "string"},
                     "anchor_line_id": {"type": "string"},
                     "duration_seconds": {"type": "number"},
+                    "perceived_distance": {"type": "string", "enum": ["near", "far"]},
                 }
             ),
         },
@@ -802,9 +827,58 @@ def edge_fade(pcm: bytes, ms: float = EDGE_FADE_MS) -> bytes:
 
 
 def normalize(pcm: bytes, target: int = SPEECH_PEAK, max_gain: float = 8.0) -> bytes:
-    # ponytail: peak normalise to ~-1 dBFS instead of -16 LUFS; swap in pyloudnorm if loudness matters
     peak = audioop.max(pcm, 2) or 1
     return audioop.mul(pcm, 2, min(max_gain, target / peak))
+
+
+def gated_rms(pcm: bytes, gate: float = LOUDNESS_GATE) -> int:
+    """Loudness of the audible part only.
+
+    A plain RMS is dragged down by the lead-in and tail silence every TTS clip carries,
+    so a short line padded with silence measures quiet and gets lifted too far. Dropping
+    the blocks far below the loudest is what R128's relative gate does, for the same reason.
+    """
+    blocks = [audioop.rms(pcm[i : i + ENV_BLOCK], 2) for i in range(0, len(pcm), ENV_BLOCK)]
+    if not blocks:
+        return 0
+    floor = max(blocks) * gate
+    kept = [b for b in blocks if b >= floor] or blocks
+    return int(math.sqrt(sum(b * b for b in kept) / len(kept)))
+
+
+def level_line(pcm: bytes, target: int = LINE_RMS, ceiling: int = LINE_TP) -> bytes:
+    """Level ONE rendered line to the reference loudness, before it joins the timeline.
+
+    This is the fix for line-to-line jumps, and it only works here: once the lines are
+    concatenated, a single gain on the finished track can no longer tell them apart.
+    """
+    # ponytail: gated RMS stands in for LUFS and peak for true-peak — swap in pyloudnorm
+    # + a real limiter if you ever need to hit a broadcast spec rather than sound even.
+    rms = gated_rms(pcm) or 1
+    peak = audioop.max(pcm, 2) or 1
+    return audioop.mul(pcm, 2, min(LINE_MAX_GAIN, target / rms, ceiling / peak))
+
+
+def lowpass(pcm: bytes, hz: int) -> bytes:
+    """One-pole 6 dB/oct roll-off — stdlib only, and gentle enough to read as air."""
+    # ponytail: array('h') assumes native little-endian, like the rest of the s16le path
+    samples = array.array("h")
+    samples.frombytes(pcm[: len(pcm) & ~1])
+    a, y = 1 - math.exp(-2 * math.pi * hz / SR), 0.0
+    for i, x in enumerate(samples):
+        y += a * (x - y)
+        samples[i] = int(y)
+    return samples.tobytes()
+
+
+def distant(pcm: bytes, db: float = DISTANCE_DB, hz: int = DISTANCE_LOWPASS_HZ) -> bytes:
+    """Deliberate 'heard from far away': roll off the highs, then attenuate.
+
+    Applied only where Stage C asked for it. Everything else stays at the reference
+    level — which is the whole point: distance has to be a decision, not a side effect
+    of one generation coming back quieter than the last.
+    """
+    return audioop.mul(lowpass(pcm, hz), 2, 10 ** (db / 20))
 
 
 def level_bed(pcm: bytes, target: int = BED_RMS, gap: float = DUCK_GAP) -> bytes:
@@ -820,7 +894,7 @@ def level_bed(pcm: bytes, target: int = BED_RMS, gap: float = DUCK_GAP) -> bytes
     against ambience's 0.45 lets the lift clip inside audioop.mul — and a clipped SFX
     is spectrally denser than the one that was cued, so it masks speech harder.
     """
-    rms = audioop.rms(pcm, 2) or 1
+    rms = gated_rms(pcm) or 1  # SFX generations often arrive padded with silence, too
     peak = audioop.max(pcm, 2) or 1
     return audioop.mul(pcm, 2, min(BED_MAX_GAIN, target / rms, BED_CEILING / (peak * gap), 32_000 / peak))
 
@@ -853,6 +927,11 @@ def snap_to_gap(offset: int, envelope: list[bool], reach_s: float = EVENT_SNAP_S
     return offset
 
 
+def _far(cue: dict, pcm: bytes) -> bytes:
+    """Distance treatment, only where the cue asked for it."""
+    return distant(pcm) if cue.get("perceived_distance") == "far" else pcm
+
+
 def build_background(
     cues: list[dict], anchors: dict[str, int], total: int, envelope: list[bool] | None = None
 ) -> tuple[bytes, bytes]:
@@ -878,7 +957,7 @@ def build_background(
         except Exception as exc:
             print(f"[stageE] ambience {cue['prompt'][:40]!r} failed ({exc}); skipping")
             continue
-        body = bytearray(level_bed(_fit(bed, span)))
+        body = bytearray(_far(cue, level_bed(_fit(bed, span))))
         if i:
             _ramp(body, xf, True, 16)  # fade in over the previous bed's tail
         if i + 1 < len(ambience):
@@ -894,7 +973,7 @@ def build_background(
         anchored = at(cue)
         placed = snap_to_gap(anchored, envelope) if envelope else anchored
         cue["snapped_by"] = round((placed - anchored) / 2 / SR, 2)
-        _mix_into(events, edge_fade(level_bed(clip, EVENT_RMS, EVENT_DUCK_GAP), 20), placed)
+        _mix_into(events, edge_fade(_far(cue, level_bed(clip, EVENT_RMS, EVENT_DUCK_GAP)), 20), placed)
 
     return bytes(track), bytes(events)
 
@@ -909,9 +988,6 @@ def duck_bed(segments: list[tuple[bytes, bool]], bed: bytes) -> bytes:
     # runs on the normalised speech, so a quiet render can't slip under the gate and
     # leave the bed sitting undicked on top of it.
     return duck_track(level_bed(_fit(bed, len(speech))), speech_envelope(normalize(speech)))
-
-
-ENV_BLOCK = max(2, int(SR * ENV_BLOCK_MS / 1000) * 2)  # envelope block, in bytes
 
 
 def speech_envelope(speech: bytes, gate: int = SPEECH_GATE, lookahead_ms: int = DUCK_LOOKAHEAD_MS) -> list[bool]:
@@ -1041,11 +1117,16 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
 
     # [B] voice track
     voices = cast(scene.get("characters", []))
+    far_lines = set(design.get("distant_line_ids") or [])
     segments: list[tuple[bytes, bool]] = []
     cues: list[dict] = []
     for turn in scene["turns"]:
         text, settings = prosody(turn)
-        pcm = edge_fade(tts(text, voices.get(turn.get("character_id"), DEFAULT_VOICE), settings))
+        # levelled per line, before it joins the timeline — see level_line()
+        pcm = edge_fade(level_line(tts(text, voices.get(turn.get("character_id", ""), DEFAULT_VOICE), settings)))
+        far = turn["line_id"] in far_lines
+        if far:
+            pcm = distant(pcm)
         segments.append((pcm, True))
         segments.append((silence(gap_ms(turn)), False))
         cues.append(
@@ -1057,6 +1138,7 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
                 "text": turn["text"],
                 "language": turn.get("language") or scene.get("language", ""),
                 "emotion": turn.get("emotion", "neutral"),
+                "distance": "far" if far else "near",
                 "start": 0.0,
                 "end": 0.0,
             }
@@ -1070,8 +1152,10 @@ def render_script(script: str, music: bool = True, job: str | None = None) -> di
     anchors = {c["line_id"]: int(c["start"] * SR) * 2 for c in cues}
     total = sum(len(p) for p, _ in segments)
 
-    # [D] speech-activity envelope, measured off the rendered dialogue itself
-    speech = normalize(b"".join(pcm for pcm, _ in segments))
+    # [D] speech-activity envelope, measured off the rendered dialogue itself.
+    # The lines are already at the reference level, so the track only needs a peak guard:
+    # re-normalising it would peg the whole speech-to-bed ratio to the loudest single line.
+    speech = normalize(b"".join(pcm for pcm, _ in segments), LINE_TP, max_gain=1.0)
     envelope = speech_envelope(speech)
 
     # [E] background track
