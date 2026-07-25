@@ -1,10 +1,20 @@
-import StubPage from "@/components/shell/StubPage";
+"use client";
+
+import { Suspense } from "react";
+import { CharacterLibrary } from "@/components/characters/CharacterLibrary";
 
 export default function CharactersPage() {
   return (
-    <StubPage
-      title="Characters"
-      line="Memory graphs and consistency locks live here. Zoom into a constellation star later."
-    />
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center">
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
+            Loading cast…
+          </p>
+        </div>
+      }
+    >
+      <CharacterLibrary />
+    </Suspense>
   );
 }

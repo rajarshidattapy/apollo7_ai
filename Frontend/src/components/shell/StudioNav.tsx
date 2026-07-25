@@ -1,5 +1,11 @@
 "use client";
 
+import {
+  SignInButton,
+  SignUpButton,
+  Show,
+  UserButton,
+} from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -7,10 +13,12 @@ const links = [
   { href: "/projects", label: "Projects" },
   { href: "/production", label: "Production" },
   { href: "/characters", label: "Characters" },
-  { href: "/assets", label: "Assets" },
   { href: "/exports", label: "Exports" },
   { href: "/settings", label: "Settings" },
 ];
+
+const authActionClass =
+  "font-mono text-[11px] uppercase tracking-[0.14em] text-muted transition-colors hover:text-paper";
 
 export function StudioNav() {
   const pathname = usePathname();
@@ -47,14 +55,43 @@ export function StudioNav() {
           })}
         </nav>
 
-        <div className="hidden items-center gap-3 lg:flex">
-          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
-            Director online
-          </span>
-          <span className="relative flex h-2 w-2">
-            <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-accent" />
-            <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-          </span>
+        <div className="flex items-center gap-4">
+          <div className="hidden items-center gap-3 lg:flex">
+            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
+              Director online
+            </span>
+            <span className="relative flex h-2 w-2">
+              <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-accent" />
+              <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+            </span>
+          </div>
+
+          <Show when="signed-out">
+            <div className="flex items-center gap-3">
+              <SignInButton mode="modal">
+                <button type="button" className={authActionClass}>
+                  Sign in
+                </button>
+              </SignInButton>
+              <SignUpButton mode="modal">
+                <button
+                  type="button"
+                  className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent transition-colors hover:text-paper"
+                >
+                  Sign up
+                </button>
+              </SignUpButton>
+            </div>
+          </Show>
+          <Show when="signed-in">
+            <UserButton
+              appearance={{
+                elements: {
+                  avatarBox: "h-8 w-8",
+                },
+              }}
+            />
+          </Show>
         </div>
       </div>
     </header>
