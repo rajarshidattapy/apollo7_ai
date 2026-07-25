@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Script → Audio</title>
+<style>
+  :root{
+    color-scheme: dark;
+    --bg:#0f1216; --panel:#161a21; --line:#252b34; --ink:#e7eaee; --dim:#8b95a3;
+    --accent:#5b93ff; --ok:#3fbf7f; --bad:#ff6b6b; --warn:#e3b341;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:15px/1.55 ui-sans-serif,system-ui,"Segoe UI",sans-serif}
+  main{max-width:1080px;margin:0 auto;padding:28px 20px 64px}
+  header{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+  h1{font-size:20px;margin:0;letter-spacing:-.01em}
+  header p{margin:0;color:var(--dim);font-size:13px}
+  .chips{display:flex;gap:6px;margin:14px 0 18px;flex-wrap:wrap}
+  .chip{font-size:12px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);
+        background:var(--panel);color:var(--dim)}
+  .chip.on{color:var(--ok);border-color:#254c39}
+  .chip.off{color:var(--warn);border-color:#4c4326}
+
+  .grid{display:grid;gap:18px;grid-template-columns:1fr}
+  @media(min-width:900px){.grid{grid-template-columns:minmax(0,5fr) minmax(0,6fr);align-items:start}}
+
+  .panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .panel h2{font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--dim);
+            margin:0 0 12px;font-weight:600}
+  textarea{width:100%;min-height:280px;padding:12px;border-radius:9px;border:1px solid var(--line);
+           background:#11151b;color:inherit;font:13.5px/1.6 ui-monospace,"Cascadia Code",monospace;resize:vertical}
+  textarea:focus,select:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+  .controls{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:12px}
+  button{padding:9px 18px;border:0;border-radius:8px;background:var(--accent);color:#fff;
+         font:600 14px/1 inherit;cursor:pointer}
+  button:disabled{opacity:.45;cursor:default}
+  button.ghost{background:transparent;border:1px solid var(--line);color:var(--dim);font-weight:500}
+  select{background:#11151b;color:inherit;border:1px solid var(--line);border-radius:8px;padding:8px}
+  label{display:flex;align-items:center;gap:6px;color:var(--dim);font-size:13.5px}
+  .hint{color:var(--dim);font-size:12.5px;margin:10px 0 0}
+
+  .status{display:flex;align-items:center;gap:9px;color:var(--dim);font-size:13.5px;min-height:20px}
+  .spin{width:13px;height:13px;border:2px solid var(--line);border-top-color:var(--accent);
+        border-radius:50%;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .error{border:1px solid #542;background:#1e1416;border-radius:9px;padding:12px 14px;margin-top:12px}
+  .error b{color:var(--bad);display:block;margin-bottom:4px;font-size:13px}
+  .error pre{margin:0;white-space:pre-wrap;word-break:break-word;color:#e2c4c4;
+             font:12.5px/1.5 ui-monospace,monospace;max-height:180px;overflow:auto}
+
+  audio{width:100%;margin-bottom:10px}
+  .meta{display:flex;gap:8px;flex-wrap:wrap;color:var(--dim);font-size:12.5px;margin-bottom:12px}
+  .meta span{background:#11151b;border:1px solid var(--line);border-radius:6px;padding:2px 8px}
+  .links{display:flex;gap:8px;flex-wrap:wrap}
+  .links a{font-size:12.5px;color:var(--dim);text-decoration:none;border:1px solid var(--line);
+           border-radius:7px;padding:5px 10px}
+  .links a:hover{color:var(--ink);border-color:#3a424e}
+
+  .cues{max-height:340px;overflow:auto;margin:0 -4px}
+  .cue{display:flex;gap:10px;padding:6px 8px;border-radius:7px;cursor:pointer;align-items:baseline}
+  .cue:hover{background:#1b2029}
+  .cue.on{background:#17253d;color:#bcd6ff}
+  .cue .t{color:var(--dim);font:12px/1.6 ui-monospace,monospace;min-width:52px;text-align:right}
+  .cue .who{color:var(--dim);min-width:70px;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cue.on .who,.cue.on .t{color:#8fb4ee}
+  .cue .txt{flex:1;font-size:13.5px}
+
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th{text-align:left;color:var(--dim);font-weight:600;font-size:11.5px;text-transform:uppercase;
+     letter-spacing:.05em;padding:0 10px 6px 0}
+  td{padding:5px 10px 5px 0;border-top:1px solid var(--line);font-variant-numeric:tabular-nums}
+  .empty{color:var(--dim);font-size:13.5px;text-align:center;padding:28px 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Script → Audio</h1>
+    <p>narration + ducked music bed + caption timings</p>
+  </header>
+  <div class="chips" id="chips"><span class="chip">checking server…</span></div>
+
+  <div class="grid">
+    <section class="panel">
+      <h2>Script</h2>
+      <textarea id="script" spellcheck="false" placeholder="Narrator: Once, there was a train…"></textarea>
+      <div class="controls">
+        <button id="go">Render</button>
+        <label><input type="checkbox" id="music" checked> music bed</label>
+        <select id="sample" title="Load a sample script">
+          <option value="">samples…</option>
+          <option value="dialogue">Two characters</option>
+          <option value="narration">Narration only</option>
+        </select>
+        <button class="ghost" id="clear" type="button">Clear</button>
+      </div>
+      <div class="status" id="status"></div>
+      <div id="error" hidden class="error"><b id="errTitle"></b><pre id="errBody"></pre></div>
+      <p class="hint">Ctrl+Enter renders. One TTS call per line — a 60s script takes a minute or two.</p>
+    </section>
+
+    <section class="panel">
+      <h2>Output</h2>
+      <div id="empty" class="empty">Nothing rendered yet.</div>
+      <div id="result" hidden>
+        <audio id="player" controls preload="metadata"></audio>
+        <div class="meta" id="meta"></div>
+        <div class="links" id="links"></div>
+        <h2 style="margin-top:20px">Captions</h2>
+        <div class="cues" id="cues"></div>
+        <h2 style="margin-top:20px">Image cue sheet</h2>
+        <table id="beats"></table>
+        <h2 style="margin-top:20px">Casting</h2>
+        <table id="cast"></table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const SAMPLES = {
+  dialogue: `[SCENE 1]
+Narrator: The last train of the night pulled into an empty platform.
+Meera: Where were you? I called you four times.
+Arjun: I lost track of time. I'm sorry.
+
+[SCENE 2]
+Narrator: And still, the platform waited, exactly as it always had.`,
+  narration: `[SCENE 1]
+This train was discontinued twenty years ago.
+Nobody could say who kept the lamps burning, or why the clock above the arch still kept perfect time.
+
+[SCENE 2]
+Every night at ten past eleven, the rails hummed — softly, patiently — as if something were still coming.`
+};
+
+// The page may be opened from the API itself (http://localhost:8002) or from a
+// static server / file://. Same origin is tried first, then the dev port.
+const FALLBACK_API = 'http://localhost:8002';
+let API = new URLSearchParams(location.search).get('api')
+       || localStorage.getItem('orpheus.api') || '';
+
+let cues = [], nodes = [], timer = null;
+
+$('script').value = localStorage.getItem('orpheus.script') || SAMPLES.dialogue;
+$('script').oninput = () => localStorage.setItem('orpheus.script', $('script').value);
+$('sample').onchange = e => { if (e.target.value) { $('script').value = SAMPLES[e.target.value];
+  localStorage.setItem('orpheus.script', $('script').value); e.target.value = ''; } };
+$('clear').onclick = () => { $('script').value = ''; localStorage.removeItem('orpheus.script'); $('script').focus(); };
+document.addEventListener('keydown', e => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); render(); }
+});
+$('go').onclick = render;
+
+health();
+async function health() {
+  for (const base of [API, FALLBACK_API]) {
+    try {
+      const res = await fetch(base + '/api/audio/health');
+      const h = await res.json();
+      API = base;
+      localStorage.setItem('orpheus.api', base);
+      $('chips').innerHTML =
+        chip('ElevenLabs key', h.eleven_labs_key) + chip('OpenAI key', h.openai_key) +
+        `<span class="chip">${esc(h.eleven_model)}</span><span class="chip">${esc(h.openai_model)}</span>` +
+        (base ? `<span class="chip">api: ${esc(base)}</span>` : '');
+      return;
+    } catch { /* try the next base */ }
+  }
+  $('chips').innerHTML =
+    `<span class="chip off">no API at ${esc(location.origin)} or ${FALLBACK_API}` +
+    ` — start uvicorn, or add ?api=http://host:port</span>`;
+}
+const chip = (label, ok) =>
+  `<span class="chip ${ok ? 'on' : 'off'}">${ok ? '●' : '○'} ${label}${ok ? '' : ' missing'}</span>`;
+
+async function render() {
+  const script = $('script').value.trim();
+  if (!script) return $('script').focus();
+
+  $('go').disabled = true;
+  $('error').hidden = true;
+  const started = Date.now();
+  timer = setInterval(() => {
+    const s = Math.round((Date.now() - started) / 1000);
+    $('status').innerHTML = `<span class="spin"></span> rendering… ${s}s`;
+  }, 250);
+
+  try {
+    const res = await fetch(API + '/api/audio/render', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ script, music: $('music').checked })
+    });
+    // Read as text first: a crashed/timed-out worker returns an empty body,
+    // and res.json() would only say "Unexpected end of JSON input".
+    const raw = await res.text();
+    let data = null;
+    try { data = raw ? JSON.parse(raw) : null; } catch { /* not JSON — shown below */ }
+
+    if (res.status === 405) {
+      throw new Error(
+        `HTTP 405 from ${res.url}\n\nThat host serves files but doesn't accept POST — this page is not ` +
+        `talking to the API. Open ${FALLBACK_API} instead of loading index.html directly, or append ` +
+        `?api=http://localhost:PORT to this URL.`
+      );
+    }
+    if (!res.ok || !data) {
+      const detail = data && (data.detail ?? data.message);
+      throw new Error(
+        (typeof detail === 'string' ? detail : detail && JSON.stringify(detail, null, 1)) ||
+        raw.slice(0, 800) ||
+        `Server returned HTTP ${res.status} with an empty body. Check the uvicorn terminal for the traceback.`
+      );
+    }
+    show(data);
+    $('status').textContent = `done in ${Math.round((Date.now() - started) / 1000)}s`;
+  } catch (err) {
+    $('status').textContent = '';
+    $('errTitle').textContent = 'Render failed';
+    $('errBody').textContent = err.message.includes('Failed to fetch')
+      ? 'Could not reach the server. Is uvicorn still running on this port?'
+      : err.message;
+    $('error').hidden = false;
+  } finally {
+    clearInterval(timer);
+    $('go').disabled = false;
+  }
+}
+
+function show(d) {
+  cues = d.captions || [];
+  $('player').src = API + d.audio_url;
+  $('meta').innerHTML = [
+    `${d.duration}s`, `${cues.length} lines`, `${(d.cue_sheet || []).length} beats`,
+    d.has_music ? 'music bed' : 'speech only'
+  ].map(t => `<span>${esc(t)}</span>`).join('');
+  $('links').innerHTML = [['WAV', d.audio_url], ['SRT', d.srt_url], ['Scene JSON', d.data_url]]
+    .map(([n, u]) => `<a href="${API + u}" download>${n}</a>`).join('');
+
+  $('cues').innerHTML = cues.map((c, i) =>
+    `<div class="cue" data-i="${i}"><span class="t">${c.start.toFixed(2)}</span>` +
+    `<span class="who">${esc(c.speaker)}</span><span class="txt">${esc(c.text)}</span></div>`).join('');
+  nodes = [...$('cues').children];
+  nodes.forEach(el => el.onclick = () => {
+    $('player').currentTime = cues[el.dataset.i].start; $('player').play();
+  });
+
+  $('beats').innerHTML = '<tr><th>beat</th><th>scene</th><th>start</th><th>end</th></tr>' +
+    (d.cue_sheet || []).map(b =>
+      `<tr><td>${b.beat_id}</td><td>${b.scene_id}</td><td>${b.start.toFixed(2)}s</td><td>${b.end.toFixed(2)}s</td></tr>`
+    ).join('');
+
+  const names = Object.fromEntries((d.scene?.characters || []).map(c => [c.id, c.name]));
+  $('cast').innerHTML = '<tr><th>character</th><th>voice_id</th></tr>' +
+    Object.entries(d.voices || {}).map(([id, v]) =>
+      `<tr><td>${esc(names[id] || id)}</td><td>${esc(v)}</td></tr>`).join('');
+
+  $('empty').hidden = true;
+  $('result').hidden = false;
+}
+
+$('player').ontimeupdate = () => {
+  const t = $('player').currentTime;
+  let active = null;
+  nodes.forEach((el, i) => {
+    const on = t >= cues[i].start && t < cues[i].end;
+    if (on && !el.classList.contains('on')) active = el;
+    el.classList.toggle('on', on);
+  });
+  if (active) active.scrollIntoView({ block: 'nearest' });
+};
+</script>
+</body>
+</html>
