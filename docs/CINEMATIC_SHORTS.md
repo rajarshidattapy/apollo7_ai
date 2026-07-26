@@ -39,16 +39,18 @@ AAC audio. It is for end-to-end workflow testing and is marked
 2. The character service normalizes every approved sheet and produces a
    multi-angle grid. The cast/world gate cannot be approved until every cast
    job is complete.
-3. The audio service turns the approved script into a fictional-voice
-   narration/music mix and SRT captions.
+3. The ElevenLabs audio service turns the approved script into a fictional
+   multi-speaker performance, restrained instrumental mix, SRT captions, and
+   cue sheet.
 4. The provider compiler embeds checksum-verified location and object
    references and submits the approved production package to the video service.
 5. Generated scene keyframes return to Orpheus for a second storyboard gate.
    Approval sends the exact asset version and SHA-256 for every scene.
 6. The approved audio mix is split into exact per-scene segments. The video
    service generates and critiques motion against the approved character,
-   location, object, and boundary references, then assembles its provider
-   master. A failed scene can be retried without rerunning the film.
+   location, object, and boundary references, then trims every generated scene
+   to its editorial target before assembling the provider master. A failed
+   scene can be retried without rerunning the film.
 7. Orpheus downloads that master, trims or pads it to the exact approved
    runtime, scales/pads it to 1920×1080 at 24 fps, preserves native sound at a
    lower level, mixes the approved narration/music track, and writes the final
@@ -59,7 +61,8 @@ The provider compiler translates approved Orpheus objects to the existing
 
 - binds approved character-service job IDs;
 - converts every shot to continuous 24 fps scene timing;
-- expands unsupported shot lengths into exact Veo 4/6/8-second segments;
+- expands unsupported shot lengths into the configured provider's legal
+  durations (Sora 2 Pro: 4/8/12/16/20; Veo: 4/6/8);
 - records an editorial trim plan so a 45-second film does not drift to a
   provider-specific runtime;
 - carries identity, wardrobe, location, camera, negative, and continuity rules;
@@ -170,10 +173,26 @@ secret manager, or in an ignored local `.env` for development.
      evaluate the current GPT-5.6 family against the existing structured-output
      tests and cost/latency targets before replacing the validated director
      default.
-2. **Google**
-   - A Gemini/Vertex project with Veo 3.1 access, billing, and quota.
-   - Credentials must be available to the deployed video service/provider
-     proxy; the backend itself should not receive a raw Google key.
+   - Sora 2 Pro access is used for the requested 1080p video route. Configure
+     the backend with `CINEMATIC_VIDEO_PROVIDER=sora_2_pro` and the media
+     service with `VIDEO_GENERATION_PROVIDER=sora`,
+     `OPENAI_VIDEO_MODEL=sora-2-pro`, and
+     `OPENAI_VIDEO_SIZE=1920x1080`.
+   - OpenAI has announced that Sora 2, Sora 2 Pro, and the Videos API shut down
+     on **September 24, 2026**, with no replacement listed. The adapter is
+     deliberately behind a provider boundary; do not make Sora-specific state
+     part of project or approval objects.
+   - The current Sora API rejects input images containing human faces and
+     blocks human-likeness character uploads by default. Human-character films
+     therefore use text-conditioned Sora plus post-generation anchor/identity
+     criticism. Keep `OPENAI_VIDEO_USE_INPUT_REFERENCE=false`. It may be
+     enabled for verified non-human productions.
+2. **Optional Google fallback**
+   - A Gemini/Vertex project with Veo 3.1 access, billing, and quota can remain
+     configured as the post-Sora migration or interpolation route.
+   - Set `CINEMATIC_VIDEO_PROVIDER=veo_3_1` and
+     `VIDEO_GENERATION_PROVIDER=gemini`; credentials remain inside the video
+     service/provider proxy.
 3. **Orpheus media services**
    - Deployed video service URL and OAuth/service token:
      `MEDIA_SERVICE_BASE_URL`, `MEDIA_SERVICE_TOKEN`.
@@ -182,11 +201,13 @@ secret manager, or in an ignored local `.env` for development.
    - Deployed character service URL and token:
      `CHARACTER_SERVICE_BASE_URL`, `CHARACTER_SERVICE_TOKEN`.
 4. **Audio**
-   - The backend adapter now consumes the existing `/api/audio/render` and
-     scoped `/out/...` asset contract.
+   - `GenAI_Microservice/audio` implements `/api/audio/render` and scoped
+     `/out/...` assets with ElevenLabs Text to Dialogue and Music.
    - Provide `AUDIO_SERVICE_BASE_URL` plus `AUDIO_SERVICE_TOKEN`; the ElevenLabs
      key belongs inside that service and must not be exposed to this backend or
      frontend.
+   - Lock approved fictional voices with `ELEVENLABS_VOICE_MAP_JSON`.
+     Unmapped speakers use `ELEVENLABS_DEFAULT_VOICE_ID`.
    - Voice cloning must remain opt-in and require recorded consent. Fictional
      stock/generated voices are the default.
 5. **Optional Seedance route**

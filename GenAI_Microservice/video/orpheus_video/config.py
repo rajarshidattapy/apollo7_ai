@@ -48,6 +48,12 @@ class Settings:
     events_table: str = ""
     max_reference_bytes: int = 20 * 1024 * 1024
     max_audio_bytes: int = 250 * 1024 * 1024
+    video_generation_provider: str = "sora"
+    openai_video_model: str = "sora-2-pro"
+    openai_video_size: str = "1920x1080"
+    openai_video_use_input_reference: bool = False
+    video_poll_seconds: float = 10.0
+    video_timeout_seconds: int = 1800
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -100,11 +106,34 @@ class Settings:
             warehouse_id=_env("DATABRICKS_WAREHOUSE_ID"),
             jobs_table=jobs_table,
             events_table=events_table,
+            video_generation_provider=_env(
+                "VIDEO_GENERATION_PROVIDER", "sora"
+            ).lower(),
+            openai_video_model=_env("OPENAI_VIDEO_MODEL", "sora-2-pro"),
+            openai_video_size=_env("OPENAI_VIDEO_SIZE", "1920x1080"),
+            openai_video_use_input_reference=(
+                _env("OPENAI_VIDEO_USE_INPUT_REFERENCE", "false").lower()
+                in {"1", "true", "yes"}
+            ),
+            video_poll_seconds=float(_env("VIDEO_POLL_SECONDS", "10")),
+            video_timeout_seconds=int(_env("VIDEO_TIMEOUT_SECONDS", "1800")),
         )
 
     @property
     def local_execution(self) -> bool:
         return self.app_env in {"local", "test", "development"}
+
+    @property
+    def video_model(self) -> str:
+        if self.video_generation_provider == "sora":
+            return self.openai_video_model
+        return self.gemini_video_model
+
+    @property
+    def video_durations(self) -> tuple[int, ...]:
+        if self.video_generation_provider == "sora":
+            return (20, 16, 12, 8, 4)
+        return (8, 6, 4)
 
     def require_app_runtime(self) -> None:
         missing = [

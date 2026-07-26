@@ -280,7 +280,10 @@ class VideoWorkers:
             job_id, self._mark_image_generation
         )
         try:
-            base = build_base_plan(project)
+            base = build_base_plan(
+                project,
+                supported_durations=self.workflow.video_durations,
+            )
             plan = base
             provider_events: list[ProviderEvent] = []
             if self.planner is not None:
@@ -659,7 +662,9 @@ class VideoWorkers:
                 )
                 attempt_events.append(
                     self._event(
-                        provider="gemini",
+                        provider=getattr(
+                            self.videos, "provider_name", "video_provider"
+                        ),
                         operation="generate_shot_video",
                         model=generated_video.model,
                         request_id=generated_video.request_id,
@@ -685,6 +690,17 @@ class VideoWorkers:
                 [prior_outputs[shot.shot_id] for shot in scene_plan.shots],
                 scene_candidate,
             )
+            editorial_target = float(
+                scene_plan.editorial_target_duration_seconds
+            )
+            if editorial_target < float(scene_plan.duration_seconds):
+                conformed_scene = attempt_root / "scene-editorial.mp4"
+                self._normalize_video(
+                    scene_candidate,
+                    conformed_scene,
+                    editorial_target,
+                )
+                scene_candidate = conformed_scene
             if scene_record.audio_asset_id:
                 audio = state.assets[scene_record.audio_asset_id].current
                 with_audio = attempt_root / "scene-with-audio.mp4"
@@ -1023,7 +1039,7 @@ class VideoWorkers:
 
     @staticmethod
     def _normalize_video(
-        source: Path, target: Path, duration_seconds: int
+        source: Path, target: Path, duration_seconds: float
     ) -> None:
         run_ffmpeg(
             [

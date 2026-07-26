@@ -17,14 +17,24 @@ from app.domain.production import (
     VisualBible,
 )
 
-VEO_DURATIONS = (8, 6, 4)
+PROVIDER_DURATIONS = {
+    "sora_2_pro": (20, 16, 12, 8, 4),
+    "veo_3_1": (8, 6, 4),
+}
 
 
-def partition_veo_duration(duration_seconds: int) -> list[int] | None:
-    """Return the fewest exact Veo clips, preferring longer clips."""
+def partition_provider_duration(
+    duration_seconds: int,
+    *,
+    provider_id: str = "sora_2_pro",
+) -> list[int] | None:
+    """Return the fewest exact provider clips, preferring longer clips."""
 
     if duration_seconds <= 0:
         return None
+    supported = PROVIDER_DURATIONS.get(provider_id)
+    if supported is None:
+        raise ValueError(f"Unsupported cinematic video provider: {provider_id}")
     best: list[int] | None = None
 
     def visit(remaining: int, values: list[int]) -> None:
@@ -35,7 +45,7 @@ def partition_veo_duration(duration_seconds: int) -> list[int] | None:
             return
         if best is not None and len(values) >= len(best):
             return
-        for candidate in VEO_DURATIONS:
+        for candidate in supported:
             if candidate <= remaining:
                 visit(remaining - candidate, [*values, candidate])
 
@@ -43,11 +53,26 @@ def partition_veo_duration(duration_seconds: int) -> list[int] | None:
     return best
 
 
-def provider_duration(target_seconds: float) -> int:
+def partition_veo_duration(duration_seconds: int) -> list[int] | None:
+    """Compatibility helper for callers that still need the Veo profile."""
+
+    return partition_provider_duration(
+        duration_seconds,
+        provider_id="veo_3_1",
+    )
+
+
+def provider_duration(
+    target_seconds: float,
+    *,
+    provider_id: str = "veo_3_1",
+) -> int:
     """Find the shortest supported generation duration that covers the edit."""
 
     candidate = max(4, math.ceil(target_seconds))
-    while partition_veo_duration(candidate) is None:
+    while (
+        partition_provider_duration(candidate, provider_id=provider_id) is None
+    ):
         candidate += 1
     return candidate
 
@@ -61,6 +86,7 @@ class ProviderTrim(BaseModel):
 
 
 class VideoServicePackage(BaseModel):
+    provider_id: str
     ready: bool
     blockers: list[str] = Field(default_factory=list)
     request: dict[str, Any]
@@ -70,6 +96,9 @@ class VideoServicePackage(BaseModel):
 
 
 class CinematicVideoServiceCompiler:
+    def __init__(self, runtime: Settings = settings):
+        self.settings = runtime
+
     def compile(
         self,
         *,
@@ -97,17 +126,29 @@ class CinematicVideoServiceCompiler:
             for item in (reference_assets or [])
             if item.get("entity_id")
         }
+        provider_id = self.settings.cinematic_video_provider
         trim_plan = [
             ProviderTrim(
                 shot_id=shot.entity_id,
                 target_duration_seconds=shot.duration_seconds,
-                generated_duration_seconds=provider_duration(shot.duration_seconds),
-                provider_segments=partition_veo_duration(
-                    provider_duration(shot.duration_seconds)
+                generated_duration_seconds=provider_duration(
+                    shot.duration_seconds,
+                    provider_id=provider_id,
+                ),
+                provider_segments=partition_provider_duration(
+                    provider_duration(
+                        shot.duration_seconds,
+                        provider_id=provider_id,
+                    ),
+                    provider_id=provider_id,
                 )
                 or [],
                 trim_tail_seconds=round(
-                    provider_duration(shot.duration_seconds) - shot.duration_seconds,
+                    provider_duration(
+                        shot.duration_seconds,
+                        provider_id=provider_id,
+                    )
+                    - shot.duration_seconds,
                     3,
                 ),
             )
@@ -237,6 +278,7 @@ class CinematicVideoServiceCompiler:
             "project": {
                 "project_id": str(project_id),
                 "title": title,
+                "video_provider_profile": provider_id,
                 "fps": 24,
                 "total_duration_seconds": start_seconds,
                 "total_frames": start_seconds * 24,
@@ -271,6 +313,7 @@ class CinematicVideoServiceCompiler:
             "output": {"aspect_ratio": "16:9", "resolution": "1080p"},
         }
         return VideoServicePackage(
+            provider_id=provider_id,
             ready=not blockers,
             blockers=blockers,
             request=request,

@@ -1,0 +1,33 @@
+resources:
+  schemas:
+    audio_schema:
+      name: ${var.schema_name}
+      catalog_name: ${var.catalog_name}
+      comment: Cinematic speech, score, captions, and cue-sheet assets.
+      grants:
+        - principal: ${var.app_service_principal_name}
+          privileges:
+            - USE_SCHEMA
+
+  volumes:
+    audio_assets:
+      name: ${var.volume_name}
+      catalog_name: ${var.catalog_name}
+      schema_name: ${resources.schemas.audio_schema.name}
+      volume_type: MANAGED
+      comment: Generated cinematic audio and caption artifacts.
+      grants:
+        - principal: ${var.app_service_principal_name}
+          privileges:
+            - READ_VOLUME
+            - WRITE_VOLUME
+
+  secret_scopes:
+    audio_secrets:
+      name: ${var.secret_scope_name}
+      backend_type: DATABRICKS
+      permissions:
+        - service_principal_name: ${var.app_service_principal_name}
+          level: READ
+        - service_principal_name: ${var.deployment_service_principal_name}
+          level: MANAGE

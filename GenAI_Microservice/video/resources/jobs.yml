@@ -73,7 +73,7 @@ resources:
 
     video_scene_generation:
       name: "[${bundle.target}] Orpheus approved scene video"
-      description: Generate Veo clips, run critic, and publish one scene.
+      description: Generate provider clips, run critic, and publish one scene.
       run_as:
         service_principal_name: ${var.worker_service_principal_name}
       max_concurrent_runs: 4

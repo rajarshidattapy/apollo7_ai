@@ -73,6 +73,7 @@ class Settings(BaseSettings):
     seedance_service_base_url: str | None = None
     seedance_service_token: str | None = None
     cinematic_media_mode: str = "local"
+    cinematic_video_provider: str = "veo_3_1"
     cinematic_worker_proxy_token: str | None = None
     cinematic_orchestrator_poll_seconds: float = 3.0
     cinematic_orchestrator_max_seconds: int = 1800

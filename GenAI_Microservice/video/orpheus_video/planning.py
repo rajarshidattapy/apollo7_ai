@@ -18,7 +18,11 @@ def _value(value: Any, provenance: str = "source") -> ProvenanceValue:
     return ProvenanceValue(value=value, provenance=provenance)
 
 
-def build_base_plan(project: dict[str, Any]) -> NormalizedProjectPlan:
+def build_base_plan(
+    project: dict[str, Any],
+    *,
+    supported_durations: tuple[int, ...] = (8, 6, 4),
+) -> NormalizedProjectPlan:
     """Create the invariant skeleton that an LLM may enrich but not rewrite."""
     scenes: list[NormalizedScenePlan] = []
     locations: dict[str, LocationBibleEntry] = {}
@@ -48,7 +52,10 @@ def build_base_plan(project: dict[str, Any]) -> NormalizedProjectPlan:
             for line in screenplay_scene.get("narration") or []
             if isinstance(line, dict) and str(line.get("text") or "").strip()
         ) or str(scene.get("narration_excerpt") or "")
-        duration_parts = partition_duration(float(scene["duration_seconds"]))
+        duration_parts = partition_duration(
+            float(scene["duration_seconds"]),
+            supported_durations,
+        )
         if not duration_parts:
             raise ValueError(f"Unsupported duration for {scene_id}")
         location = str(scene.get("location") or "Unspecified location")
@@ -170,6 +177,10 @@ def build_base_plan(project: dict[str, Any]) -> NormalizedProjectPlan:
                 sequence_number=int(scene["sequence_number"]),
                 title=str(scene.get("title") or scene_id),
                 duration_seconds=float(scene["duration_seconds"]),
+                editorial_target_duration_seconds=float(
+                    scene.get("editorial_target_duration_seconds")
+                    or scene["duration_seconds"]
+                ),
                 location=location,
                 dialogue=dialogue,
                 narration=narration,
@@ -224,6 +235,9 @@ def invariant_projection(plan: NormalizedProjectPlan) -> dict[str, Any]:
                 "sequence_number": scene.sequence_number,
                 "title": scene.title,
                 "duration_seconds": scene.duration_seconds,
+                "editorial_target_duration_seconds": (
+                    scene.editorial_target_duration_seconds
+                ),
                 "location": scene.location,
                 "dialogue": scene.dialogue,
                 "narration": scene.narration,

@@ -62,6 +62,7 @@ class CinematicProviderRegistry:
             and self.settings.audio_service_base_url
             and self.settings.audio_service_token
         )
+        selected_video_provider = self.settings.cinematic_video_provider
         return [
             ProviderCapability(
                 provider_id="local_simulator",
@@ -130,9 +131,46 @@ class CinematicProviderRegistry:
                 ),
             ),
             ProviderCapability(
+                provider_id="sora_2_pro",
+                display_name="Sora 2 Pro",
+                configured=(
+                    media_configured
+                    and selected_video_provider == "sora_2_pro"
+                ),
+                input_modalities=["text", "image"],
+                supports_human_references=False,
+                max_image_references=1,
+                supports_first_frame=True,
+                supports_last_frame=False,
+                supports_native_audio=True,
+                supported_durations=[4, 8, 12, 16, 20],
+                supported_resolutions=["720p", "1080p"],
+                cost_class="premium",
+                role=(
+                    "First-frame cinematic motion with synchronized native "
+                    "audio. Scheduled for API shutdown on September 24, 2026."
+                ),
+                missing_resources=(
+                    []
+                    if (
+                        media_configured
+                        and selected_video_provider == "sora_2_pro"
+                    )
+                    else [
+                        "CINEMATIC_MEDIA_MODE=services",
+                        "CINEMATIC_VIDEO_PROVIDER=sora_2_pro",
+                        "MEDIA_SERVICE_TOKEN",
+                        "CINEMATIC_WORKER_PROXY_TOKEN",
+                    ]
+                ),
+            ),
+            ProviderCapability(
                 provider_id="veo_3_1",
                 display_name="Veo 3.1",
-                configured=media_configured,
+                configured=(
+                    media_configured
+                    and selected_video_provider == "veo_3_1"
+                ),
                 input_modalities=["text", "image"],
                 supports_human_references=True,
                 max_image_references=3,
@@ -145,9 +183,13 @@ class CinematicProviderRegistry:
                 role="Anchored cinematic motion and final shots.",
                 missing_resources=(
                     []
-                    if media_configured
+                    if (
+                        media_configured
+                        and selected_video_provider == "veo_3_1"
+                    )
                     else [
                         "CINEMATIC_MEDIA_MODE=services",
+                        "CINEMATIC_VIDEO_PROVIDER=veo_3_1",
                         "MEDIA_SERVICE_TOKEN",
                         "CINEMATIC_WORKER_PROXY_TOKEN",
                     ]
@@ -215,13 +257,14 @@ class CinematicProviderRegistry:
                 purpose=purpose,
                 reason="The shot requires direct audio-reference conditioning.",
             )
-        if by_id["veo_3_1"].configured:
+        selected = self.settings.cinematic_video_provider
+        if selected in by_id and by_id[selected].configured:
             return ProviderRoute(
-                provider_id="veo_3_1",
+                provider_id=selected,
                 purpose=purpose,
                 reason=(
-                    "The shot uses approved identity anchors and fits the "
-                    "first/last-frame cinematic route."
+                    "The shot is routed through the configured publication "
+                    "provider and its approved provider-specific controls."
                 ),
             )
         raise RuntimeError(

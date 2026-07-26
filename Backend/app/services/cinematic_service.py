@@ -2315,6 +2315,7 @@ class CinematicProductionService:
             "job_id": str(accepted["job_id"]),
             "status": str(accepted.get("status") or "accepted"),
             "status_url": accepted.get("status_url"),
+            "provider_id": package.provider_id,
             "trim_plan": [
                 item.model_dump(mode="json") for item in package.trim_plan
             ],
@@ -2911,7 +2912,10 @@ class CinematicProductionService:
             mime_type=video_mime,
             metadata={
                 **source_metadata,
-                "provider": "veo_3_1",
+                "provider": str(
+                    (task.output_payload or {}).get("provider_id")
+                    or settings.cinematic_video_provider
+                ),
                 "provider_job_id": job_id,
                 "provider_asset_id": asset_id,
                 "provider_asset_version": version,
@@ -2955,16 +2959,20 @@ class CinematicProductionService:
             str(item.get("scene_id")): item for item in state.get("scenes") or []
         }
         final_artifacts: list[ProductionArtifactORM] = []
+        video_provider_id = str(
+            (task.output_payload or {}).get("provider_id")
+            or settings.cinematic_video_provider
+        )
         for shot in shots:
             remote_scene = scene_by_id.get(shot.entity_id, {})
             candidate = GenerationCandidate(
                 candidate_id=f"{job_id}:{shot.entity_id}",
                 shot_id=shot.entity_id,
                 purpose=GenerationPurpose.FINAL,
-                provider="veo_3_1",
+                provider=video_provider_id,
                 model=str(
                     (state.get("model_versions") or {}).get("video")
-                    or "veo-3.1"
+                    or video_provider_id
                 ),
                 status="completed",
                 media_url=(
@@ -3055,7 +3063,7 @@ class CinematicProductionService:
                 **render_metadata,
                 "mode": "provider_cinematic_render",
                 "not_for_publication": False,
-                "video_provider": "veo_3_1",
+                "video_provider": video_provider_id,
                 "video_job_id": job_id,
                 "costs": state.get("costs") or {},
                 "provider_events": state.get("provider_events") or [],

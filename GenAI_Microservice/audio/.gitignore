@@ -1,0 +1,4 @@
+.env
+.local-audio-volume/
+*.egg-info/
+__pycache__/

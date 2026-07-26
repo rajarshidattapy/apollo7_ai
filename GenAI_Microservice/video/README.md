@@ -160,8 +160,9 @@ VIDEO_VOLUME_PATH=.local-video-volume \
 
 Local API mode uses a static ready-character adapter and records queued jobs; it
 is intended for frontend and contract work. Directly invoking the worker CLI
-without a provider proxy requires `OPENAI_API_KEY` and `GEMINI_API_KEY` and
-spends provider credit.
+without a provider proxy requires `OPENAI_API_KEY` for the default Sora route
+and spends provider credit. The Gemini fallback additionally requires
+`GEMINI_API_KEY`.
 
 The deployed paid smoke test is opt-in. Its request file must contain real,
 completed character job IDs:
@@ -207,7 +208,8 @@ Prerequisites:
 - The Video App identity needs `READ` on the existing character-service OpenAI
   secret. The OpenAI value is referenced, never copied into source or bundle
   variables.
-- App egress to OpenAI and Gemini, and Lakeflow egress to both private
+- App egress to OpenAI (and Gemini when the fallback is enabled), and Lakeflow
+  egress to both private
   Databricks Apps and the configured Python package index.
 - `SELECT` access to `system.billing.usage` and
   `system.billing.list_prices` for the worker identity used by the hourly cost
@@ -235,7 +237,9 @@ databricks bundle deploy -t dev \
   --var provider_proxy_url=<private-video-app-url>
 ```
 
-Populate the Video secret scope after its first creation:
+The Sora route reuses the existing `openai_api_key` secret referenced by the
+Video App. Populate the fallback Video secret scope after its first creation
+only when Gemini is enabled:
 
 ```bash
 databricks secrets put-secret \
@@ -279,10 +283,23 @@ provider egress point and its internal provider routes are omitted from OpenAPI.
 ## Models and review policy
 
 Server-owned model defaults are `gpt-5.6`, `gpt-image-2`,
-`gpt-4o-transcribe`, and `veo-3.1-generate-preview`. They are recorded by the
-workflow and cannot be selected by the browser.
+`gpt-4o-transcribe`, and `sora-2-pro`. They are recorded by the workflow and
+cannot be selected by the browser.
 
-The `*-preview` Veo code is required for Gemini API-key access;
+Sora 2 Pro is requested at 1920×1080. Provider durations are 4, 8, 12, 16, or
+20 seconds; editorial scenes are trimmed individually before assembly, so
+provider padding never deletes the final story beats. Sora does not accept an
+explicit last frame, so the approved final boundary remains critic evidence.
+The current API rejects input images containing human faces; human-character
+productions keep `OPENAI_VIDEO_USE_INPUT_REFERENCE=false`, while verified
+non-human productions may enable it.
+
+OpenAI has announced the shutdown of Sora 2, Sora 2 Pro, and the Videos API on
+September 24, 2026, with no replacement listed. `VIDEO_GENERATION_PROVIDER`
+keeps this integration replaceable without changing project, approval, asset,
+or delivery contracts.
+
+For the fallback route, the `*-preview` Veo code is required for Gemini API-key access;
 `veo-3.1-generate-001` is the Vertex AI model code. Gemini currently supports
 native 1080p only for 8-second generations, so 4/6-second clips are requested
 at 720p and deterministically normalized/upscaled to the 1080p project profile.
@@ -307,7 +324,8 @@ approved image snapshot unchanged.
 
 ## Security note
 
-Rotate any Gemini key that has ever been pasted into chat, terminal output, or
-source history before deployment. Store the replacement only in the Databricks
-secret scope. Never put provider keys in frontend code, request JSON, bundle
-variables, worker parameters, or smoke-client arguments.
+Rotate any OpenAI, Gemini, or ElevenLabs key that has ever been pasted into
+chat, terminal output, or source history before deployment. Store replacements
+only in the relevant service secret scope. Never put provider keys in frontend
+code, request JSON, bundle variables, worker parameters, or smoke-client
+arguments.
