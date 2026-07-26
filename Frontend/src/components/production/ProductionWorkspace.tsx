@@ -9,8 +9,6 @@ import {
   approveScene,
   briefingForScene,
   genomeLabel,
-  queueExport,
-  regenerateScene,
   type MockScene,
 } from "@/lib/mock/session-production";
 import {
@@ -24,16 +22,13 @@ import {
   STUDIO_RAIL_META,
 } from "@/lib/studio-rail";
 import { StudioButton, StudioLinkButton } from "@/components/studio/StudioControls";
+import { CriticJuryPanel } from "@/components/production/CriticJuryPanel";
 import { ensureCastingProjectId, fetchCharacterAssetObjectUrl } from "@/lib/api";
 import {
-  approveVideoScene,
-  buildSceneApprovalBody,
   createVideoJob,
   createVideoJobFromProject,
   pollVideoJob,
   resumeVideoJob,
-  reviseVideoAsset,
-  retryVideoScene,
   type VideoJob,
 } from "@/lib/video-api";
 import {
@@ -125,7 +120,9 @@ function AuthedMedia({
 
   if (!resolved) {
     return (
-      <div className={`flex items-center justify-center bg-arena-ink ${className ?? ""}`}>
+      <div
+        className={`flex items-center justify-center bg-arena-ink ${className ?? ""}`}
+      >
         <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sepia">
           {posterLabel}
         </p>
@@ -158,6 +155,7 @@ export function ProductionWorkspace() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [liveJob, setLiveJob] = useState<VideoJob | null>(null);
+  const [canvasNodeId, setCanvasNodeId] = useState<string | null>(null);
   const etagRef = useRef<string | undefined>(undefined);
   const productionRef = useRef(production);
   productionRef.current = production;
@@ -314,80 +312,6 @@ export function ProductionWorkspace() {
     }
   };
 
-  const onApprove = async () => {
-    if (!production || !scene) return;
-    if (!production.videoJobId || !scene.videoSceneId || !liveJob) {
-      update(approveScene(production, scene.id));
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const body = buildSceneApprovalBody(liveJob, scene.videoSceneId);
-      await approveVideoScene(() => getToken(), {
-        jobId: production.videoJobId,
-        sceneId: scene.videoSceneId,
-        sceneVersion: body.sceneVersion,
-        assets: body.assets,
-        audioVersion: body.audioVersion,
-      });
-      const polled = await pollVideoJob(
-        () => getToken(),
-        production.videoJobId,
-      );
-      if (polled.job) applyJob(polled.job);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Approve failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onRegen = async () => {
-    if (!production || !scene) return;
-    if (!production.videoJobId || !scene.videoSceneId || !liveJob) {
-      update(regenerateScene(production, scene.id, "visual"));
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      const upstream = liveJob.scenes.find(
-        (s) => s.scene_id === scene.videoSceneId,
-      );
-      if (upstream?.status === "needs_attention") {
-        await retryVideoScene(
-          () => getToken(),
-          production.videoJobId,
-          scene.videoSceneId,
-          "Keep identity locked and hold the final composition.",
-        );
-      } else {
-        const assetId = upstream?.asset_ids[0];
-        if (!assetId) throw new Error("No revisable asset on this scene yet.");
-        const asset = liveJob.assets[assetId];
-        await reviseVideoAsset(() => getToken(), {
-          jobId: production.videoJobId,
-          sceneId: scene.videoSceneId,
-          assetId,
-          instruction:
-            "Refine lighting and keep wardrobe, identity, and blocking intact.",
-          expectedSceneVersion: upstream?.scene_version ?? 1,
-          expectedAssetVersion: asset?.current_version ?? 1,
-        });
-      }
-      const polled = await pollVideoJob(
-        () => getToken(),
-        production.videoJobId,
-      );
-      if (polled.job) applyJob(polled.job);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Regenerate failed");
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const onResume = async () => {
     if (!production?.videoJobId) return;
     setBusy(true);
@@ -437,14 +361,8 @@ export function ProductionWorkspace() {
   }
 
   const live = Boolean(production.videoJobId);
-  const canApprove = scene.status === "review";
-  const canRegen =
-    scene.status === "review" || scene.status === "regenerating";
-  const canExport =
-    production.stage === "export" ||
-    production.stage === "complete" ||
-    production.scenes.every((s) => s.status === "approved");
   const blocked = liveJob?.status === "blocked_characters";
+  const showCriticJury = canvasNodeId === "critic";
   const previewIsVideo =
     Boolean(scene.previewUrl?.includes("scene_video")) ||
     Boolean(scene.previewUrl?.includes("project_video")) ||
@@ -462,7 +380,7 @@ export function ProductionWorkspace() {
       <DirectorStrip />
 
       <div className="relative h-[min(56vh,600px)] shrink-0 border-b border-arena-line-dark">
-        <WorkflowCanvas />
+        <WorkflowCanvas onNodeSelect={setCanvasNodeId} />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
@@ -520,148 +438,165 @@ export function ProductionWorkspace() {
         </aside>
 
         <section className="flex min-w-0 flex-1 flex-col" key={scene.id}>
-          <div className="relative flex min-h-[240px] flex-1 items-center justify-center bg-arena-ink">
-            <div className="absolute inset-4 overflow-hidden border border-arena-line-dark cutout md:inset-6">
-              {scene.previewUrl ? (
-                <>
-                  <AuthedMedia
-                    src={scene.previewUrl}
-                    kind={previewIsVideo ? "video" : "image"}
-                    className="h-full w-full object-cover"
-                    posterLabel={scene.title}
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent px-5 py-4">
-                    <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sun">
-                      Scene viewer · {scene.status}
-                      {live ? " · live job" : ""}
-                    </p>
-                    <p className="font-display text-2xl text-arena-parchment">
-                      {scene.title}
-                    </p>
-                  </div>
-                </>
-              ) : (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                  <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-arena-sun">
-                    Scene viewer · {scene.status}
-                    {live ? " · live job" : " · awaiting plates"}
-                  </p>
-                  <p className="font-display text-3xl text-arena-parchment md:text-4xl">
-                    {scene.title}
-                  </p>
-                  <p className="max-w-md text-sm text-arena-sepia">
-                    {viewerCopy(scene, live)}
-                  </p>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-0 border-t border-arena-line-dark lg:grid-cols-2">
-            <div className="border-b border-arena-line-dark p-5 lg:border-b-0 lg:border-r lg:p-6">
-              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sepia">
-                Script · {scene.title}
-              </p>
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-arena-parchment">
-                {scene.script}
-              </p>
-            </div>
-
-            <div className="p-5 lg:p-6">
-              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sun">
-                Director panel · {scene.title}
-              </p>
-              <h2 className="mt-2 font-display text-2xl text-arena-parchment">
-                {briefing.task}
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-arena-sepia">
-                {briefing.reasoning}
-              </p>
-              {error ? (
-                <div className="mt-3 space-y-2">
-                  <p className="text-sm text-arena-sun">{error}</p>
-                  {error.toLowerCase().includes("character") ? (
-                    <StudioLinkButton href="/characters" variant="secondary">
-                      Open characters
-                    </StudioLinkButton>
-                  ) : null}
-                </div>
-              ) : null}
-              <dl className="mt-5 space-y-2 border-t border-arena-line-dark pt-4 font-mono text-[10px] uppercase tracking-[0.14em]">
-                <div className="flex justify-between gap-4">
-                  <dt className="text-arena-sepia">Confidence</dt>
-                  <dd className="text-arena-parchment">{briefing.confidence}%</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-arena-sepia">Delegated</dt>
-                  <dd className="text-arena-parchment">{briefing.delegatedAgent}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-arena-sepia">Scene score</dt>
-                  <dd className="text-arena-sun">{scene.score || "—"}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-arena-sepia">Outcome</dt>
-                  <dd className="text-right text-arena-parchment">
-                    {briefing.expectedOutcome}
-                  </dd>
-                </div>
-              </dl>
-
-              <div className="mt-6 flex flex-wrap gap-2">
-                {!live ? (
+          {showCriticJury ? (
+            <div className="min-h-0 flex-1 overflow-y-auto bg-arena-ink">
+              <div className="mx-auto max-w-3xl">
+                <CriticJuryPanel
+                  sceneTitle={scene.title}
+                  sceneScript={scene.script}
+                  sceneKey={scene.id}
+                  busy={busy}
+                  onApprove={() => {
+                    update(approveScene(production, scene.id));
+                    setCanvasNodeId(null);
+                  }}
+                />
+                <div className="px-5 pb-6 lg:px-6">
                   <StudioButton
                     type="button"
-                    disabled={busy || !isSignedIn}
-                    onClick={() => void startVideoJob()}
+                    variant="ghost"
+                    onClick={() => setCanvasNodeId(null)}
                   >
-                    {busy ? "Starting…" : "Start video job"}
+                    Back to scene stage
                   </StudioButton>
-                ) : null}
-                {blocked ? (
-                  <StudioButton
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void onResume()}
-                  >
-                    Resume cast check
-                  </StudioButton>
-                ) : null}
-                <StudioButton
-                  type="button"
-                  disabled={!canApprove || busy}
-                  onClick={() => void onApprove()}
-                >
-                  Approve scene
-                </StudioButton>
-                <StudioButton
-                  type="button"
-                  variant="secondary"
-                  disabled={!canRegen || scene.status === "regenerating" || busy}
-                  onClick={() => void onRegen()}
-                >
-                  Regenerate visual
-                </StudioButton>
-                <StudioButton
-                  type="button"
-                  variant="secondary"
-                  disabled={!canExport || busy}
-                  onClick={() => update(queueExport(production, "Movie"))}
-                >
-                  Export movie
-                </StudioButton>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="relative flex min-h-[240px] flex-1 items-center justify-center bg-arena-ink">
+                <div className="absolute inset-4 overflow-hidden border border-arena-line-dark cutout md:inset-6">
+                  {scene.previewUrl ? (
+                    <>
+                      <AuthedMedia
+                        src={scene.previewUrl}
+                        kind={previewIsVideo ? "video" : "image"}
+                        className="h-full w-full object-cover"
+                        posterLabel={scene.title}
+                      />
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent px-5 py-4">
+                        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sun">
+                          Scene viewer · {scene.status}
+                          {live ? " · live job" : ""}
+                        </p>
+                        <p className="font-display text-2xl text-arena-parchment">
+                          {scene.title}
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                      <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-arena-sun">
+                        Scene viewer · {scene.status}
+                        {live ? " · live job" : " · awaiting plates"}
+                      </p>
+                      <p className="font-display text-3xl text-arena-parchment md:text-4xl">
+                        {scene.title}
+                      </p>
+                      <p className="max-w-md text-sm text-arena-sepia">
+                        {viewerCopy(scene, live)}
+                      </p>
+                      <p className="mt-2 max-w-sm font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia/80">
+                        Click AI Critic on the genome to open the jury
+                      </p>
+                    </div>
+                  )}
+                </div>
               </div>
 
-              <StudioButton
-                type="button"
-                variant="ghost"
-                onClick={reset}
-                className="mt-6"
-              >
-                Reset session
-              </StudioButton>
-            </div>
-          </div>
+              <div className="grid gap-0 border-t border-arena-line-dark lg:grid-cols-2">
+                <div className="border-b border-arena-line-dark p-5 lg:border-b-0 lg:border-r lg:p-6">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sepia">
+                    Script · {scene.title}
+                  </p>
+                  <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-arena-parchment">
+                    {scene.script}
+                  </p>
+                </div>
+
+                <div className="p-5 lg:p-6">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sun">
+                    Director panel · {scene.title}
+                  </p>
+                  <h2 className="mt-2 font-display text-2xl text-arena-parchment">
+                    {briefing.task}
+                  </h2>
+                  <p className="mt-3 text-sm leading-relaxed text-arena-sepia">
+                    {briefing.reasoning}
+                  </p>
+                  {error ? (
+                    <div className="mt-3 space-y-2">
+                      <p className="text-sm text-arena-sun">{error}</p>
+                      {error.toLowerCase().includes("character") ? (
+                        <StudioLinkButton href="/characters" variant="secondary">
+                          Open characters
+                        </StudioLinkButton>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <dl className="mt-5 space-y-2 border-t border-arena-line-dark pt-4 font-mono text-[10px] uppercase tracking-[0.14em]">
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-arena-sepia">Confidence</dt>
+                      <dd className="text-arena-parchment">
+                        {briefing.confidence}%
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-arena-sepia">Delegated</dt>
+                      <dd className="text-arena-parchment">
+                        {briefing.delegatedAgent}
+                      </dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-arena-sepia">Scene score</dt>
+                      <dd className="text-arena-sun">{scene.score || "—"}</dd>
+                    </div>
+                    <div className="flex justify-between gap-4">
+                      <dt className="text-arena-sepia">Outcome</dt>
+                      <dd className="text-right text-arena-parchment">
+                        {briefing.expectedOutcome}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-6 flex flex-wrap gap-2">
+                    {!live ? (
+                      <StudioButton
+                        type="button"
+                        disabled={busy || !isSignedIn}
+                        onClick={() => void startVideoJob()}
+                      >
+                        {busy ? "Starting…" : "Start video job"}
+                      </StudioButton>
+                    ) : null}
+                    {blocked ? (
+                      <StudioButton
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void onResume()}
+                      >
+                        Resume cast check
+                      </StudioButton>
+                    ) : null}
+                    <StudioButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => setCanvasNodeId("critic")}
+                    >
+                      Open AI Critic jury
+                    </StudioButton>
+                    <StudioButton
+                      type="button"
+                      variant="ghost"
+                      onClick={reset}
+                    >
+                      Reset session
+                    </StudioButton>
+                  </div>
+                </div>
+              </div>
+            </>
+          )}
         </section>
       </div>
     </div>

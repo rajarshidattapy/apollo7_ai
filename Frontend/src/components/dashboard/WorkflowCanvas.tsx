@@ -35,8 +35,11 @@ import {
 
 const nodeTypes = { orpheus: OrpheusWorkflowNode };
 
-const NODE_W = 156;
-const NODE_H = 84;
+const NODE_W = 188;
+const NODE_H = 100;
+
+/** Bump when genome nodes/edges change so React Flow remounts (HMR-safe). */
+const GENOME_TOPOLOGY = "v3-node-size";
 
 /** Always keep neighbors in frame so punch-in never empties the canvas. */
 const NEIGHBORS: Record<string, string[]> = {
@@ -47,8 +50,9 @@ const NEIGHBORS: Record<string, string[]> = {
   audio: ["planning", "visual", "casting", "director"],
   casting: ["planning", "audio", "localization", "director"],
   localization: ["casting", "director"],
-  director: ["visual", "audio", "casting", "correction", "assembly"],
-  correction: ["director", "assembly"],
+  director: ["visual", "audio", "casting", "critic", "assembly"],
+  critic: ["director", "correction"],
+  correction: ["critic", "visual"],
   assembly: ["director", "export", "correction"],
   export: ["assembly"],
 };
@@ -133,6 +137,12 @@ function buildEdges(activeIds: Set<string>): Edge[] {
     },
     {
       source: "director",
+      target: "critic",
+      sourceHandle: "to-critic",
+      targetHandle: "in",
+    },
+    {
+      source: "critic",
       target: "correction",
       sourceHandle: "to-correction",
       targetHandle: "in",
@@ -182,7 +192,11 @@ function buildEdges(activeIds: Set<string>): Edge[] {
   });
 }
 
-function CanvasInner() {
+function CanvasInner({
+  onNodeSelect,
+}: {
+  onNodeSelect?: (nodeId: string | null) => void;
+}) {
   const { production } = useSessionProduction();
   const { fitView, getNodes } = useReactFlow();
   const cue = useMemo(() => buildActivityCue(production), [production]);
@@ -193,12 +207,13 @@ function CanvasInner() {
 
   const layoutNodes: OrpheusNode[] = useMemo(() => {
     return baseNodeLayout().map((n) => {
-      const tall = n.id === "director" || n.id === "planning";
+      const tall =
+        n.id === "director" || n.id === "planning" || n.id === "critic";
       return {
         id: n.id,
         type: "orpheus" as const,
         position: n.position,
-        style: { width: NODE_W, height: tall ? 108 : NODE_H },
+        style: { width: NODE_W, height: tall ? 120 : NODE_H },
         data: {
           ...n.data,
           state: states[n.id],
@@ -206,7 +221,13 @@ function CanvasInner() {
         selected: cue.focusNodeIds.includes(n.id),
       };
     });
-  }, [states, cue.focusNodeIds]);
+    // GENOME_TOPOLOGY forces recompute after topology edits / Fast Refresh
+  }, [states, cue.focusNodeIds, GENOME_TOPOLOGY]);
+
+  const topologyIds = useMemo(
+    () => layoutNodes.map((n) => n.id).join("|"),
+    [layoutNodes],
+  );
 
   const activeEdgeIds = useMemo(() => {
     return new Set(
@@ -275,7 +296,7 @@ function CanvasInner() {
   useEffect(() => {
     setNodes(layoutNodes);
     setEdges(buildEdges(activeEdgeIds));
-  }, [layoutNodes, activeEdgeIds, setNodes, setEdges]);
+  }, [layoutNodes, topologyIds, activeEdgeIds, setNodes, setEdges]);
 
   // After nodes sync, keep them framed
   useEffect(() => {
@@ -364,6 +385,7 @@ function CanvasInner() {
         onNodeClick={(_, node) => {
           setFollowMode(false);
           setSelectedId(node.id);
+          onNodeSelect?.(node.id);
           void fitView({
             nodes: expandFocus([node.id]).map((id) => ({ id })),
             padding: 0.4,
@@ -371,7 +393,10 @@ function CanvasInner() {
             maxZoom: 1.05,
           });
         }}
-        onPaneClick={() => setSelectedId(null)}
+        onPaneClick={() => {
+          setSelectedId(null);
+          onNodeSelect?.(null);
+        }}
         onMoveStart={(event) => {
           if (event == null) return;
           const type = "type" in event ? String(event.type) : "";
@@ -435,20 +460,27 @@ function CanvasInner() {
         </button>
       </div>
 
-      {inspector ? (
+      {inspector && selectedId !== "critic" ? (
         <NodeInspector
           payload={inspector}
-          onClose={() => setSelectedId(null)}
+          onClose={() => {
+            setSelectedId(null);
+            onNodeSelect?.(null);
+          }}
         />
       ) : null}
     </div>
   );
 }
 
-export function WorkflowCanvas() {
+export function WorkflowCanvas({
+  onNodeSelect,
+}: {
+  onNodeSelect?: (nodeId: string | null) => void;
+} = {}) {
   return (
-    <ReactFlowProvider>
-      <CanvasInner />
+    <ReactFlowProvider key={GENOME_TOPOLOGY}>
+      <CanvasInner onNodeSelect={onNodeSelect} />
     </ReactFlowProvider>
   );
 }

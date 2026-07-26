@@ -6,6 +6,7 @@ const stages = [
   "Planning",
   "Generation",
   "Review",
+  "AI Critic",
   "Correction",
   "Assembly",
   "Export",

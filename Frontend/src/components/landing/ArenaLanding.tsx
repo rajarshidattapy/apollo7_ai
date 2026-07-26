@@ -260,20 +260,20 @@ export function ArenaLanding() {
         className="parchment-wash relative grid border-y border-arena-line-light text-arena-ink lg:grid-cols-12"
       >
         <motion.div
-          className="relative z-10 flex flex-col overflow-hidden border-b border-arena-line-light bg-arena-sun text-arena-parchment lg:col-span-4 lg:border-b-0 lg:border-r-0"
+          className="relative z-10 flex flex-col overflow-hidden border-b border-arena-line-dark bg-arena-charcoal text-arena-parchment lg:col-span-4 lg:border-b-0 lg:border-r lg:border-arena-line-dark"
           initial="hidden"
           whileInView="show"
           viewport={{ once: true, amount: 0.2 }}
           variants={rise}
         >
           <div className="px-6 pt-16 lg:px-10 lg:pt-24">
-            <p className="font-arena-sans text-[11px] font-normal uppercase tracking-[0.28em] text-arena-charcoal/55">
+            <p className="font-arena-sans text-[11px] font-normal uppercase tracking-[0.28em] text-arena-sun">
               Agenda
             </p>
-            <h2 className="mt-5 font-arena-display text-[2.75rem] font-medium leading-[1.05] tracking-[-0.02em] text-arena-parchment md:text-5xl">
+            <h2 className="mt-5 font-arena-display text-[2.75rem] font-medium leading-[1.05] tracking-[-0.02em] text-arena-sun md:text-5xl">
               Three acts of production
             </h2>
-            <p className="mt-6 max-w-sm text-[15px] font-light leading-[1.75] text-arena-charcoal/70">
+            <p className="mt-6 max-w-sm text-[15px] font-light leading-[1.75] text-arena-parchment/65">
               From story intake to export, the genome stays illuminated like
               games under a yellow sun.
             </p>
@@ -283,7 +283,7 @@ export function ArenaLanding() {
               src="/marketing/philosopher-laptop.png"
               alt=""
               fill
-              className="object-contain object-bottom object-right drop-shadow-[0_20px_40px_rgba(20,18,16,0.25)]"
+              className="object-contain object-bottom object-right drop-shadow-[0_20px_40px_rgba(0,0,0,0.45)]"
               sizes="(min-width: 1024px) 33vw, 100vw"
             />
           </div>

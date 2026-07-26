@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from typing import Any
 from uuid import UUID
 
@@ -16,6 +18,54 @@ from app.services.screenplay_service import screenplay_service
 # Scene durations must partition into Veo clips of 4 / 6 / 8 seconds.
 DEFAULT_SCENE_DURATION_SECONDS = 6
 FPS = 24
+
+_VOICE_NOISE = re.compile(
+    r"\b(voice|on phone|phone|offscreen|os|vo|narrator|interior|exterior)\b",
+    re.IGNORECASE,
+)
+_NON_ALNUM = re.compile(r"[^a-z0-9]+")
+
+
+def _normalize_speaker_key(name: str) -> str:
+    lowered = unicodedata.normalize("NFKD", name.lower())
+    lowered = "".join(ch for ch in lowered if not unicodedata.combining(ch))
+    lowered = lowered.replace("'", "").replace("`", "").replace("’", "")
+    lowered = _VOICE_NOISE.sub(" ", lowered)
+    lowered = _NON_ALNUM.sub(" ", lowered)
+    return " ".join(lowered.split())
+
+
+def _resolve_to_locked_name(story_name: str, locked_names: list[str]) -> str:
+    """Map screenplay speaker labels onto locked cast binding names."""
+    if not locked_names:
+        return story_name
+    if len(locked_names) == 1:
+        return locked_names[0]
+
+    trimmed = story_name.strip()
+    if not trimmed:
+        return locked_names[0]
+
+    for locked in locked_names:
+        if locked.lower() == trimmed.lower():
+            return locked
+
+    key = _normalize_speaker_key(trimmed)
+    if not key:
+        return locked_names[0]
+
+    for locked in locked_names:
+        lk = _normalize_speaker_key(locked)
+        if not lk:
+            continue
+        if key == lk or key.startswith(lk) or lk.startswith(key):
+            return locked
+        key_first = key.split(" ", 1)[0]
+        locked_first = lk.split(" ", 1)[0]
+        if key_first and locked_first and key_first == locked_first:
+            return locked
+
+    return locked_names[0]
 
 
 class VideoJobAssembler:
@@ -51,7 +101,8 @@ class VideoJobAssembler:
 
         bindings: list[dict[str, str]] = []
         character_prompts: list[dict[str, str]] = []
-        for index, character in enumerate(characters, start=1):
+        seen_jobs: set[str] = set()
+        for character in characters:
             payload = character.payload or {}
             job_id = str(payload.get("job_id") or "").strip()
             name = str(payload.get("canonical_name") or "").strip()
@@ -62,7 +113,10 @@ class VideoJobAssembler:
                     status_code=400,
                     details={"character_id": str(character.id)},
                 )
-            char_key = f"char_{index}"
+            if job_id in seen_jobs:
+                continue
+            seen_jobs.add(job_id)
+            char_key = f"char_{len(bindings) + 1}"
             bindings.append(
                 {
                     "character_id": char_key,
@@ -72,7 +126,15 @@ class VideoJobAssembler:
             )
             character_prompts.append({"character_id": char_key, "name": name})
 
-        known_names = {b["name"] for b in bindings}
+        if not bindings:
+            raise AppError(
+                code="NO_CHARACTERS",
+                message="Lock at least one character before starting a video job.",
+                status_code=400,
+            )
+
+        locked_names = [b["name"] for b in bindings]
+        known_names = set(locked_names)
         scene_prompts: list[dict[str, Any]] = []
         screenplay_scenes: list[dict[str, Any]] = []
         cursor = 0.0
@@ -86,7 +148,9 @@ class VideoJobAssembler:
             dialogue = [
                 {
                     "id": line.id,
-                    "character_name": line.character_name,
+                    "character_name": _resolve_to_locked_name(
+                        line.character_name, locked_names
+                    ),
                     "text": line.text,
                 }
                 for line in scene.dialogue
@@ -97,13 +161,12 @@ class VideoJobAssembler:
 
             present = sorted(
                 {
-                    line.character_name
+                    _resolve_to_locked_name(line.character_name, locked_names)
                     for line in scene.dialogue
-                    if line.character_name in known_names
+                    if line.character_name
                 }
             )
             if not present:
-                # Fall back to full cast so validation does not fail on unnamed beats.
                 present = sorted(known_names)
 
             dialogue_excerpt = dialogue[0]["text"] if dialogue else ""

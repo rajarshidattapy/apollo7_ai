@@ -22,6 +22,7 @@ const NODE_ORDER = [
   "casting",
   "localization",
   "director",
+  "critic",
   "correction",
   "assembly",
   "export",
@@ -51,6 +52,7 @@ export function nodeStatesFromProduction(
       casting: "waiting",
       localization: "idle",
       director: "reviewing",
+      critic: "completed",
       correction: "waiting",
       assembly: "idle",
       export: "idle",
@@ -94,6 +96,17 @@ export function nodeStatesFromProduction(
           ? "waiting"
           : stage === "complete"
             ? "completed"
+            : "idle",
+    // Critic gate finishes before Director review / Correction — “AI Critic done”
+    critic:
+      regenerating || reviewScene || stage === "review"
+        ? "completed"
+        : stage === "complete" ||
+            stage === "assembly" ||
+            stage === "export"
+          ? "completed"
+          : stage === "generation"
+            ? "waiting"
             : "idle",
     correction: regenerating ? "running" : "idle",
     assembly: agentState(production, "assembly"),
@@ -152,10 +165,12 @@ export function buildActivityCue(
     return {
       kind: "user",
       label: "User action needed",
-      detail: `Approve or regenerate ${reviewScene.title} — Director waiting.`,
+      detail: `Approve or regenerate ${reviewScene.title} — Critic done, Director waiting.`,
       progress: Math.round(production.genomeProgress * 100),
-      focusNodeIds: ["director", "visual", "audio"].filter((id) =>
-        runningIds.includes(id as CanvasNodeId) || id === "director",
+      focusNodeIds: ["director", "critic", "visual", "audio"].filter((id) =>
+        runningIds.includes(id as CanvasNodeId) ||
+        id === "director" ||
+        id === "critic",
       ),
     };
   }
@@ -164,12 +179,12 @@ export function buildActivityCue(
     return {
       kind: "agent",
       label: "Agent in progress",
-      detail: `Regenerating visual strand · ${regenerating.title}`,
+      detail: `Critic closed · regenerating visual strand · ${regenerating.title}`,
       progress: Math.min(
         95,
         Math.round(production.genomeProgress * 100) + 8,
       ),
-      focusNodeIds: ["correction", "visual"],
+      focusNodeIds: ["critic", "correction", "visual"],
     };
   }
 
@@ -244,6 +259,7 @@ export function inspectorForNode(
     casting: "Casting Agent",
     localization: "Localization",
     director: "AI Director",
+    critic: "AI Critic",
     correction: "Correction",
     assembly: "Assembly",
     export: "Export",
@@ -258,6 +274,25 @@ export function inspectorForNode(
       delegatedAgent: production.director.delegatedAgent,
       expectedOutcome: production.director.expectedOutcome,
       state: states.director,
+    };
+  }
+
+  if (nodeId === "critic") {
+    const done = states.critic === "completed";
+    return {
+      title: "AI Critic",
+      reasoning: done
+        ? "Quality harness finished against shot plan and character locks. Failures route to Correction; passes hand back to the Director."
+        : "Waiting for rendered scene plates so the critic gate can score identity, continuity, and dialogue.",
+      confidence: done ? Math.max(production.director.confidence, 90) : 70,
+      currentTask: done
+        ? "Critic pass complete"
+        : "Standby for critic evaluation",
+      delegatedAgent: "AI Critic",
+      expectedOutcome: done
+        ? "Gate closed — Director review or selective Correction"
+        : "Critic scores ready for Director",
+      state: states.critic,
     };
   }
 
@@ -283,12 +318,12 @@ export function baseNodeLayout(): {
   return [
     {
       id: "story",
-      position: { x: 0, y: 110 },
+      position: { x: 0, y: 130 },
       data: { label: "Story", kind: "story", state: "idle", subtitle: "Source" },
     },
     {
       id: "screenplay",
-      position: { x: 190, y: 110 },
+      position: { x: 230, y: 130 },
       data: {
         label: "Screenplay",
         kind: "screenplay",
@@ -298,7 +333,7 @@ export function baseNodeLayout(): {
     },
     {
       id: "planning",
-      position: { x: 380, y: 110 },
+      position: { x: 460, y: 130 },
       data: {
         label: "Planning",
         kind: "planning",
@@ -308,17 +343,17 @@ export function baseNodeLayout(): {
     },
     {
       id: "visual",
-      position: { x: 600, y: 0 },
+      position: { x: 720, y: 0 },
       data: { label: "Visual", kind: "agent", state: "idle", subtitle: "Agent" },
     },
     {
       id: "audio",
-      position: { x: 600, y: 100 },
+      position: { x: 720, y: 120 },
       data: { label: "Audio", kind: "agent", state: "idle", subtitle: "Agent" },
     },
     {
       id: "casting",
-      position: { x: 600, y: 200 },
+      position: { x: 720, y: 240 },
       data: {
         label: "Casting",
         kind: "agent",
@@ -328,7 +363,7 @@ export function baseNodeLayout(): {
     },
     {
       id: "localization",
-      position: { x: 600, y: 300 },
+      position: { x: 720, y: 360 },
       data: {
         label: "Locale",
         kind: "agent",
@@ -338,7 +373,7 @@ export function baseNodeLayout(): {
     },
     {
       id: "director",
-      position: { x: 860, y: 110 },
+      position: { x: 1000, y: 130 },
       data: {
         label: "Director",
         kind: "director",
@@ -347,8 +382,18 @@ export function baseNodeLayout(): {
       },
     },
     {
+      id: "critic",
+      position: { x: 1230, y: 130 },
+      data: {
+        label: "AI Critic",
+        kind: "critic",
+        state: "idle",
+        subtitle: "Gate done",
+      },
+    },
+    {
       id: "correction",
-      position: { x: 1080, y: 30 },
+      position: { x: 1460, y: 20 },
       data: {
         label: "Correction",
         kind: "correction",
@@ -358,7 +403,7 @@ export function baseNodeLayout(): {
     },
     {
       id: "assembly",
-      position: { x: 1080, y: 200 },
+      position: { x: 1460, y: 250 },
       data: {
         label: "Assembly",
         kind: "assembly",
@@ -368,7 +413,7 @@ export function baseNodeLayout(): {
     },
     {
       id: "export",
-      position: { x: 1280, y: 110 },
+      position: { x: 1690, y: 130 },
       data: {
         label: "Export",
         kind: "export",
