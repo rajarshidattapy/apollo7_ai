@@ -2,10 +2,8 @@
 
 Orpheus has a story-to-master production path for 30–60 second cinematic
 shorts. A creator can either review the creative locks or choose **Make the full
-film** and let the same gates advance automatically after deterministic
-readiness, version, and checksum checks. The same domain objects and approval
-hashes drive both the free local validation renderer and the service-backed
-publication path.
+film** and let the same gates advance automatically after readiness, version,
+and checksum checks. Publication media is generated only through OpenAI.
 
 ## What is implemented
 
@@ -21,48 +19,31 @@ publication path.
 | Edit | Provider footage conformed to the exact runtime at 24 fps and 1920×1080, mixed audio, timeline and delivery manifest | Final cut |
 | Delivery | Immutable approval lineage and downloadable MP4 | — |
 
-When `OPENAI_API_KEY` is configured, the brief, screenplay, and world use
-schema-constrained director inference. Development falls back to deterministic
-drafts in local development only. Staging and production fail rather than
-silently substituting mock creative work.
-
-`CINEMATIC_MEDIA_MODE=local` renders an honest slate master with H.264 video and
-AAC audio. It is for end-to-end workflow testing and is marked
-`not_for_publication`; it is not represented as generated cinematic footage.
-
-`CINEMATIC_MEDIA_MODE=services` executes the publication path:
+`OPENAI_API_KEY` is required. There is no local simulator or silent mock-media
+fallback. `CINEMATIC_MEDIA_MODE=openai` executes the publication path:
 
 1. GPT Image generates a neutral 85 mm face lock for every character, then
    uses it as a reference for the corresponding full-body front/back sheet.
    It also generates every deep-focus 3/4 location plate and three-view object
    sheet.
-2. The character service normalizes every approved sheet and produces a
-   multi-angle grid. The cast/world gate cannot be approved until every cast
-   job is complete.
-3. The ElevenLabs audio service turns the approved script into a fictional
-   multi-speaker performance, restrained instrumental mix, SRT captions, and
-   cue sheet.
-4. The provider compiler embeds checksum-verified location and object
-   references and submits the approved production package to the video service.
-5. Generated scene keyframes return to Orpheus for a second storyboard gate.
-   Approval sends the exact asset version and SHA-256 for every scene.
-6. The approved audio mix is split into exact per-scene segments. The video
-   service generates and critiques motion against the approved character,
-   location, object, and boundary references, then trims every generated scene
-   to its editorial target before assembling the provider master. A failed
-   scene can be retried without rerunning the film.
-7. Orpheus downloads that master, trims or pads it to the exact approved
+2. GPT Image turns the approved character sheet into a consistent multi-angle
+   identity grid. The cast/world gate cannot be approved until every grid is
+   complete.
+3. OpenAI text to speech renders the approved narration and dialogue.
+4. The provider compiler submits each approved shot directly to Sora 2 Pro.
+5. Orpheus polls the asynchronous OpenAI video jobs and downloads every
+   completed clip.
+6. Orpheus concatenates the clips, trims or pads the result to the exact approved
    runtime, scales/pads it to 1920×1080 at 24 fps, preserves native sound at a
-   lower level, mixes the approved narration/music track, and writes the final
+   lower level, mixes the approved narration track, and writes the final
    H.264/AAC review master.
 
 The provider compiler translates approved Orpheus objects to the existing
 `/v1/video-jobs` contract. It:
 
-- binds approved character-service job IDs;
 - converts every shot to continuous 24 fps scene timing;
 - expands unsupported shot lengths into the configured provider's legal
-  durations (Sora 2 Pro: 4/8/12/16/20; Veo: 4/6/8);
+  durations (Sora 2 Pro: 4/8/12/16/20);
 - records an editorial trim plan so a 45-second film does not drift to a
   provider-specific runtime;
 - carries identity, wardrobe, location, camera, negative, and continuity rules;
@@ -79,9 +60,8 @@ The provider compiler translates approved Orpheus objects to the existing
   voices, generated keyframes, and final-cut approval.
 - **Make the full film** (`autopilot`): uses the identical approval records and
   content hashes, but records automated approvals as soon as each gate is
-  complete. A local run returns a completed downloadable master directly from
-  the create request. A service-backed run continues through the background
-  worker while external providers are active.
+  complete. It continues through the background worker while OpenAI jobs are
+  active.
 
 Autopilot is not permission to approve incomplete provider work. It stops on
 missing assets, failed checks, exhausted retries, budget limits, or provider
@@ -165,19 +145,20 @@ Do not paste credentials into tickets or chat. Put them in the deployment
 secret manager, or in an ignored local `.env` for development.
 
 1. **OpenAI**
-   - `OPENAI_API_KEY` with structured-output model access for development.
-   - GPT Image 2 access in the deployed video provider proxy for identity
+   - `OPENAI_API_KEY` with Responses, Images, Audio, and Videos API access.
+   - GPT Image 2 access for identity
      portraits, locations, props, keyframes, and image revisions.
    - Complete API organization verification if the account requires it for GPT
      Image access. The application intentionally keeps the model configurable;
      evaluate the current GPT-5.6 family against the existing structured-output
      tests and cost/latency targets before replacing the validated director
      default.
-   - Sora 2 Pro access is used for the requested 1080p video route. Configure
-     the backend with `CINEMATIC_VIDEO_PROVIDER=sora_2_pro` and the media
-     service with `VIDEO_GENERATION_PROVIDER=sora`,
-     `OPENAI_VIDEO_MODEL=sora-2-pro`, and
-     `OPENAI_VIDEO_SIZE=1920x1080`.
+   - Sora 2 Pro access is used for the 1080p video route. Configure
+     `CINEMATIC_MEDIA_MODE=openai`,
+     `CINEMATIC_VIDEO_PROVIDER=sora_2_pro`, and
+     `OPENAI_VIDEO_MODEL=sora-2-pro`.
+   - `OPENAI_TTS_MODEL=gpt-4o-mini-tts` and `OPENAI_TTS_VOICE=marin`
+     configure narration.
    - OpenAI has announced that Sora 2, Sora 2 Pro, and the Videos API shut down
      on **September 24, 2026**, with no replacement listed. The adapter is
      deliberately behind a provider boundary; do not make Sora-specific state
@@ -187,45 +168,17 @@ secret manager, or in an ignored local `.env` for development.
      therefore use text-conditioned Sora plus post-generation anchor/identity
      criticism. Keep `OPENAI_VIDEO_USE_INPUT_REFERENCE=false`. It may be
      enabled for verified non-human productions.
-2. **Optional Google fallback**
-   - A Gemini/Vertex project with Veo 3.1 access, billing, and quota can remain
-     configured as the post-Sora migration or interpolation route.
-   - Set `CINEMATIC_VIDEO_PROVIDER=veo_3_1` and
-     `VIDEO_GENERATION_PROVIDER=gemini`; credentials remain inside the video
-     service/provider proxy.
-3. **Orpheus media services**
-   - Deployed video service URL and OAuth/service token:
-     `MEDIA_SERVICE_BASE_URL`, `MEDIA_SERVICE_TOKEN`.
-   - Matching internal worker secret:
-     `CINEMATIC_WORKER_PROXY_TOKEN`.
-   - Deployed character service URL and token:
-     `CHARACTER_SERVICE_BASE_URL`, `CHARACTER_SERVICE_TOKEN`.
-4. **Audio**
-   - `GenAI_Microservice/audio` implements `/api/audio/render` and scoped
-     `/out/...` assets with ElevenLabs Text to Dialogue and Music.
-   - Provide `AUDIO_SERVICE_BASE_URL` plus `AUDIO_SERVICE_TOKEN`; the ElevenLabs
-     key belongs inside that service and must not be exposed to this backend or
-     frontend.
-   - Lock approved fictional voices with `ELEVENLABS_VOICE_MAP_JSON`.
-     Unmapped speakers use `ELEVENLABS_DEFAULT_VOICE_ID`.
-   - Voice cloning must remain opt-in and require recorded consent. Fictional
-     stock/generated voices are the default.
-5. **Optional Seedance route**
-   - A licensed provider endpoint and token through
-     `SEEDANCE_SERVICE_BASE_URL` and `SEEDANCE_SERVICE_TOKEN`.
-   - This route is selected only when audio-reference or reference-heavy
-     generation materially improves a shot.
-6. **Production infrastructure**
+2. **Production infrastructure**
    - Databricks workspace/service principal, Lakebase endpoint, Unity Catalog
      volume, and Lakeflow Jobs permissions for the existing deployed services.
    - Object storage credentials when masters should not live on local disk.
-7. **Application authentication**
+3. **Application authentication**
    - The current backend still uses the repository's hackathon
      `X-User-Id` contract. Before public deployment, replace it with verified
      Clerk JWTs (or the chosen identity provider) and map the external subject
      to an internal owner UUID. The fixed development UUID must never be treated
      as production authentication.
-8. **Durable orchestration**
+4. **Durable orchestration**
    - A reachable Redis instance and one or more ARQ workers using
      `app.workers.story_tasks.WorkerSettings`.
    - Set `CINEMATIC_ORCHESTRATOR_POLL_SECONDS` and
@@ -235,19 +188,15 @@ secret manager, or in an ignored local `.env` for development.
 
 ## Verification status
 
-The deterministic local workflow and the complete service-backed lifecycle are
-covered by tests. Coverage includes one-request autopilot delivery, every
-creative approval, two-stage character references, checksum-bound world
-references, per-scene audio, exact-version keyframe regeneration, a forced
-provider failure and scene retry, authenticated asset downloads, and final MP4
-probes for H.264, AAC, 1920×1080, 24 fps, and exact 30-second duration. The same
-production room is browser-tested at desktop, tablet, and mobile sizes.
+OpenAI request contracts are covered with mocked tests for GPT Image, speech,
+and Sora submit/poll/download, alongside the creative approval, authenticated
+asset-download, and final conformance tests. A paid staging run is still
+required to judge aesthetic quality and provider availability.
 
-A publication-quality master cannot be truthfully certified until the deployed
-character, video, and audio services are connected and one paid staging run is
-reviewed for identity fidelity, temporal stability, dialogue sync, audio mix,
-cost, and retry behavior. Contract tests prove orchestration, not the aesthetic
-quality or availability of an external model.
+A publication-quality master cannot be truthfully certified until one paid
+staging run is reviewed for identity fidelity, temporal stability, dialogue
+sync, audio mix, cost, and retry behavior. Contract tests prove orchestration,
+not the aesthetic quality or availability of an external model.
 
 The current production dependency audit also reports unresolved high-severity
 advisories inherited through the repository's released Next.js/PostCSS/Sharp

@@ -48,9 +48,7 @@ class CinematicAssetServiceClient:
             ),
         }
         if self.settings.media_service_token:
-            headers["Authorization"] = (
-                f"Bearer {self.settings.media_service_token}"
-            )
+            headers["Authorization"] = f"Bearer {self.settings.media_service_token}"
         return headers
 
     def _character_headers(
@@ -60,9 +58,7 @@ class CinematicAssetServiceClient:
     ) -> dict[str, str]:
         headers = {"Accept": "application/json"}
         if self.settings.character_service_token:
-            headers["Authorization"] = (
-                f"Bearer {self.settings.character_service_token}"
-            )
+            headers["Authorization"] = f"Bearer {self.settings.character_service_token}"
         if idempotency_key:
             headers["Idempotency-Key"] = idempotency_key
         return headers
@@ -73,6 +69,11 @@ class CinematicAssetServiceClient:
         prompt: str,
         references: list[tuple[bytes, str]] | None = None,
     ) -> GeneratedImage:
+        if self.settings.cinematic_media_mode == "openai":
+            return await self._generate_openai_image(
+                prompt=prompt,
+                references=references,
+            )
         files = [
             (
                 "reference",
@@ -110,6 +111,78 @@ class CinematicAssetServiceClient:
             usage=payload.get("usage") or {},
         )
 
+    async def _generate_openai_image(
+        self,
+        *,
+        prompt: str,
+        references: list[tuple[bytes, str]] | None,
+    ) -> GeneratedImage:
+        api_key = (self.settings.openai_api_key or "").strip()
+        if not api_key:
+            raise RuntimeError("OPENAI_API_KEY is required for image generation.")
+        headers = {
+            "Authorization": f"Bearer {api_key}",
+            "Accept": "application/json",
+        }
+        source_images = list(references or [])
+        async with httpx.AsyncClient(
+            base_url=self.settings.openai_api_base_url,
+            timeout=self.settings.media_job_timeout_seconds,
+            transport=self.media_transport,
+        ) as client:
+            if source_images:
+                files = [
+                    (
+                        "image[]",
+                        (f"reference-{index}.png", content, mime_type),
+                    )
+                    for index, (content, mime_type) in enumerate(
+                        source_images,
+                        start=1,
+                    )
+                ]
+                response = await client.post(
+                    "/images/edits",
+                    data={
+                        "model": self.settings.openai_image_model,
+                        "prompt": prompt,
+                        "size": "1536x1024",
+                        "quality": "high",
+                        "output_format": "png",
+                    },
+                    files=files,
+                    headers=headers,
+                )
+            else:
+                response = await client.post(
+                    "/images/generations",
+                    json={
+                        "model": self.settings.openai_image_model,
+                        "prompt": prompt,
+                        "size": "1536x1024",
+                        "quality": "high",
+                        "output_format": "png",
+                    },
+                    headers=headers,
+                )
+            response.raise_for_status()
+            payload = response.json()
+        data = payload.get("data") or []
+        encoded = data[0].get("b64_json") if data else None
+        if not isinstance(encoded, str) or not encoded:
+            raise ValueError("OpenAI returned no image data.")
+        try:
+            content = base64.b64decode(encoded, validate=True)
+        except ValueError as error:
+            raise ValueError("OpenAI returned invalid base64 image data.") from error
+        return GeneratedImage(
+            content=content,
+            model=self.settings.openai_image_model,
+            request_id=response.headers.get("x-request-id"),
+            revised_prompt=(data[0].get("revised_prompt") if data else None),
+            usage=payload.get("usage") or {},
+        )
+
     async def create_character_job(
         self,
         *,
@@ -125,9 +198,7 @@ class CinematicAssetServiceClient:
             response = await client.post(
                 "/v1/character-jobs",
                 files={"image": ("identity.png", image, mime_type)},
-                headers=self._character_headers(
-                    idempotency_key=idempotency_key
-                ),
+                headers=self._character_headers(idempotency_key=idempotency_key),
             )
             response.raise_for_status()
             payload = response.json()

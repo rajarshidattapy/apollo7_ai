@@ -4,17 +4,22 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.errors import AppError
 from app.core.idempotency import build_idempotency_key
-from app.domain.enums import GenerationStatus, GenerationType
+from app.core.storage import build_storage_key, checksum, get_storage
 from app.domain.continuity import NegativeConstraints, SceneVisualPackage
 from app.domain.enums import GenerationStatus, GenerationType
+from app.integrations.media_service.cinematic_asset_service import (
+    cinematic_asset_service_client,
+)
+from app.integrations.media_service.cinematic_audio_service import (
+    cinematic_audio_service_client,
+)
 from app.integrations.media_service.schemas import (
     MediaGenerationInput,
     MediaGenerationRequest,
     MediaGenerationResponse,
 )
-from app.models.orm import GenerationJobORM, SceneORM
+from app.models.orm import GenerationJobORM, MediaAssetORM, SceneORM
 
 
 class GenerationService:
@@ -87,41 +92,128 @@ class GenerationService:
 
         await session.flush()
 
-        async with httpx.AsyncClient(timeout=30.0) as client:
-            for job in jobs:
-                try:
-                    response = await self._send_to_media_service(client, job.request_payload)
-                    job.provider_job_id = response.provider_job_id
-                    job.status = GenerationStatus(response.status)
-                except httpx.HTTPError as exc:
-                    job.status = GenerationStatus.FAILED
-                    job.error = str(exc)
+        for job in jobs:
+            try:
+                response, asset = await self._send_to_openai(job.request_payload)
+                job.provider_job_id = response.provider_job_id
+                job.status = GenerationStatus(response.status)
+                if asset is not None:
+                    content, mime_type, asset_type, suffix = asset
+                    key = build_storage_key(
+                        project_id,
+                        "scene-generation",
+                        f"{job.id}{suffix}",
+                    )
+                    await get_storage().put(key, content, mime_type)
+                    media = MediaAssetORM(
+                        project_id=project_id,
+                        scene_id=scene.id,
+                        asset_type=asset_type,
+                        storage_key=key,
+                        mime_type=mime_type,
+                        checksum=checksum(content),
+                        metadata_={
+                            "provider": "openai",
+                            "provider_job_id": response.provider_job_id,
+                            "generation_job_id": str(job.id),
+                        },
+                    )
+                    session.add(media)
+                    await session.flush()
+                    job.output_asset_ids = [str(media.id)]
+            except (httpx.HTTPError, RuntimeError, ValueError) as exc:
+                job.status = GenerationStatus.FAILED
+                job.error = str(exc)[:2000]
 
         await session.flush()
         return jobs
 
-    async def _send_to_media_service(
+    async def _send_to_openai(
         self,
-        client: httpx.AsyncClient,
         payload: dict,
-    ) -> MediaGenerationResponse:
-        headers = {"Content-Type": "application/json"}
-        if settings.media_service_token:
-            headers["Authorization"] = f"Bearer {settings.media_service_token}"
-        headers["Idempotency-Key"] = payload["request_id"]
+    ) -> tuple[
+        MediaGenerationResponse,
+        tuple[bytes, str, str, str] | None,
+    ]:
+        if not settings.openai_api_key:
+            raise RuntimeError("OPENAI_API_KEY is required for media generation.")
+        job_type = GenerationType(payload["job_type"])
+        media_input = payload.get("input") or {}
+        prompt = str(media_input.get("prompt") or "")
+        if media_input.get("negative_prompt"):
+            prompt = f"{prompt}\n\nAvoid: {media_input['negative_prompt']}"
 
-        response = await client.post(
-            f"{settings.media_service_base_url}/v1/generations",
-            json=payload,
-            headers=headers,
-        )
-        if response.status_code == 404:
-            return MediaGenerationResponse(
-                provider_job_id=f"mock-{payload['request_id']}",
-                status="queued",
+        if job_type in {
+            GenerationType.CHARACTER_REFERENCE,
+            GenerationType.STORYBOARD,
+        }:
+            image = await cinematic_asset_service_client.generate_image(prompt=prompt)
+            return (
+                MediaGenerationResponse(
+                    provider_job_id=image.request_id or f"openai-image-{uuid4()}",
+                    status=GenerationStatus.COMPLETED,
+                ),
+                (image.content, image.mime_type, job_type.value, ".png"),
             )
-        response.raise_for_status()
-        return MediaGenerationResponse(**response.json())
+
+        if job_type in {
+            GenerationType.NARRATION,
+            GenerationType.CHARACTER_DIALOGUE,
+        }:
+            speech = await cinematic_audio_service_client.render(
+                script=prompt,
+                music=False,
+            )
+            if speech.content is None:
+                raise ValueError("OpenAI speech returned no audio.")
+            return (
+                MediaGenerationResponse(
+                    provider_job_id=speech.job_id,
+                    status=GenerationStatus.COMPLETED,
+                ),
+                (speech.content, speech.mime_type, job_type.value, ".wav"),
+            )
+
+        if job_type in {
+            GenerationType.VIDEO_SHOT,
+            GenerationType.SCENE_COMPOSITION,
+            GenerationType.FINAL_SCENE_RENDER,
+        }:
+            duration = float(media_input.get("duration_seconds") or 8)
+            seconds = next(
+                value for value in (4, 8, 12, 16, 20) if value >= min(duration, 20)
+            )
+            async with httpx.AsyncClient(
+                base_url=settings.openai_api_base_url,
+                timeout=120,
+            ) as client:
+                response = await client.post(
+                    "/videos",
+                    files=[
+                        ("model", (None, settings.openai_video_model)),
+                        ("prompt", (None, prompt)),
+                        ("size", (None, "1920x1080")),
+                        ("seconds", (None, str(seconds))),
+                    ],
+                    headers={
+                        "Authorization": f"Bearer {settings.openai_api_key}",
+                        "Accept": "application/json",
+                    },
+                )
+                response.raise_for_status()
+                result = response.json()
+            provider_job_id = str(result.get("id") or "")
+            if not provider_job_id:
+                raise ValueError("OpenAI returned no video ID.")
+            return (
+                MediaGenerationResponse(
+                    provider_job_id=provider_job_id,
+                    status=GenerationStatus.QUEUED,
+                ),
+                None,
+            )
+
+        raise ValueError(f"{job_type.value} is unavailable in OpenAI-only media mode.")
 
     async def get_scene_jobs(
         self,
