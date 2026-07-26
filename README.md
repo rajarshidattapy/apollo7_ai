@@ -1,4 +1,4 @@
-# OrpheusAI — *Apollo7*
+# *Apollo7*
 
 **A cinematic operating system.** An AI Director runs a crew of specialist agents through your story, so every scene is reasoned about, reviewed, scored, and *earned* before it makes the cut.
 
