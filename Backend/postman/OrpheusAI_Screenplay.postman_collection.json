@@ -7,11 +7,18 @@
   },
   "variable": [
     { "key": "base_url", "value": "http://localhost:8000" },
-    { "key": "user_id", "value": "00000000-0000-0000-0000-000000000001" },
+    { "key": "clerk_session_token", "value": "" },
     { "key": "project_id", "value": "" }
   ],
   "auth": {
-    "type": "noauth"
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{clerk_session_token}}",
+        "type": "string"
+      }
+    ]
   },
   "event": [
     {
@@ -19,7 +26,7 @@
       "script": {
         "type": "text/javascript",
         "exec": [
-          "pm.request.headers.add({ key: 'X-User-Id', value: pm.collectionVariables.get('user_id') });"
+          "// Auth: set collection variable clerk_session_token to a Clerk session JWT."
         ]
       }
     }

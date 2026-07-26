@@ -1,19 +1,21 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
 import { useState } from "react";
 import { IdentityStep } from "@/components/characters/IdentityStep";
-import { PlatesStep } from "@/components/characters/PlatesStep";
+import { SourceCaptureStep } from "@/components/characters/SourceCaptureStep";
 import { LockReviewStep } from "@/components/characters/LockReviewStep";
+import { ensureCastingProjectId, formatApiError, lockCharacter, preferredBackendProjectId } from "@/lib/api";
 import {
   confirmLock,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
 
-type WizardStep = "identity" | "plates" | "review";
+type WizardStep = "identity" | "source" | "review";
 
 const STEPS: { id: WizardStep; label: string }[] = [
   { id: "identity", label: "01 Identity" },
-  { id: "plates", label: "02 Plates" },
+  { id: "source", label: "02 Source" },
   { id: "review", label: "03 Review" },
 ];
 
@@ -28,19 +30,62 @@ export function CharacterLockWizard({
   onCancel: () => void;
   onComplete: (locked: MockCharacter) => void;
 }) {
+  const { getToken, isSignedIn } = useAuth();
   const [step, setStep] = useState<WizardStep>(
-    draft.name.trim() ? "plates" : "identity",
+    draft.name.trim() ? "source" : "identity",
   );
+  const [confirming, setConfirming] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  function handleConfirm() {
+  async function handleConfirm() {
     const locked = confirmLock(draft);
-    if (!locked) return;
-    onComplete(locked);
+    if (!locked || !locked.jobId) return;
+    if (!isSignedIn) {
+      setError("Sign in to persist this character lock.");
+      return;
+    }
+
+    setConfirming(true);
+    setError(null);
+    try {
+      const projectId = await ensureCastingProjectId(
+        () => getToken(),
+        preferredBackendProjectId(locked.projectId),
+      );
+      const result = await lockCharacter(() => getToken(), projectId, {
+        job_id: locked.jobId,
+        name: locked.name,
+        role: locked.role || "Unassigned",
+        notes: locked.notes || undefined,
+      });
+
+      onComplete({
+        ...locked,
+        id: result.character_id,
+        projectId: result.project_id,
+        status: "locked",
+        lockStrength: 100,
+        assets: {
+          source: result.assets.source ?? locked.assets.source,
+          normalized: result.assets.normalized ?? locked.assets.normalized,
+          angle_grid: result.assets.angle_grid ?? locked.assets.angle_grid,
+        },
+      });
+    } catch (err) {
+      setError(
+        formatApiError(
+          err instanceof Error ? err.message : "",
+          "Lock failed",
+        ),
+      );
+    } finally {
+      setConfirming(false);
+    }
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex flex-wrap items-center gap-2 border-b border-line px-6 py-3 md:px-10">
+      <div className="flex flex-wrap items-center gap-2 border-b border-arena-line-dark px-6 py-3 md:px-10">
         {STEPS.map((s, i) => {
           const active = s.id === step;
           const idx = STEPS.findIndex((x) => x.id === step);
@@ -50,15 +95,15 @@ export function CharacterLockWizard({
               key={s.id}
               className={`font-mono text-[10px] uppercase tracking-[0.16em] ${
                 active
-                  ? "text-accent"
+                  ? "text-arena-sun"
                   : done
-                    ? "text-paper"
-                    : "text-muted"
+                    ? "text-arena-parchment"
+                    : "text-arena-sepia"
               }`}
             >
               {s.label}
               {i < STEPS.length - 1 ? (
-                <span className="mx-2 text-line">/</span>
+                <span className="mx-2 text-arena-sepia">/</span>
               ) : null}
             </span>
           );
@@ -71,11 +116,11 @@ export function CharacterLockWizard({
             draft={draft}
             onChange={onChange}
             onCancel={onCancel}
-            onNext={() => setStep("plates")}
+            onNext={() => setStep("source")}
           />
         ) : null}
-        {step === "plates" ? (
-          <PlatesStep
+        {step === "source" ? (
+          <SourceCaptureStep
             draft={draft}
             onChange={onChange}
             onBack={() => setStep("identity")}
@@ -85,8 +130,10 @@ export function CharacterLockWizard({
         {step === "review" ? (
           <LockReviewStep
             draft={draft}
-            onBack={() => setStep("plates")}
-            onConfirm={handleConfirm}
+            onBack={() => setStep("source")}
+            onConfirm={() => void handleConfirm()}
+            confirming={confirming}
+            error={error}
           />
         ) : null}
       </div>

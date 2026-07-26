@@ -30,7 +30,7 @@ from app.services.cinematic_service import cinematic_production_service
 from app.workers.story_tasks import enqueue_cinematic_orchestration
 
 router = APIRouter(prefix="/v1/cinematic", tags=["cinematic production"])
-OwnerId = Annotated[UUID, Depends(get_current_user_id)]
+OwnerId = Annotated[str, Depends(get_current_user_id)]
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 

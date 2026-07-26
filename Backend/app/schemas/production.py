@@ -39,7 +39,7 @@ class ApprovalResponse(BaseModel):
     artifact_hash: str
     decision: ApprovalDecision
     notes: str | None
-    decided_by: UUID
+    decided_by: str
     created_at: datetime
 
 

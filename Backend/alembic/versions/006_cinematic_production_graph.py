@@ -1,7 +1,7 @@
 """Add the complete production graph and repair the early baseline schema.
 
-Revision ID: 003
-Revises: 002
+Revision ID: 006
+Revises: 005
 Create Date: 2026-07-26
 """
 
@@ -12,8 +12,8 @@ from sqlalchemy.dialects import postgresql
 
 from alembic import op
 
-revision: str = "003"
-down_revision: str | None = "002"
+revision: str = "006"
+down_revision: str | None = "005"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -496,7 +496,7 @@ def upgrade() -> None:
             sa.Column("artifact_hash", sa.String(64), nullable=False),
             sa.Column("decision", sa.String(32), nullable=False),
             sa.Column("notes", sa.Text()),
-            sa.Column("decided_by", postgresql.UUID(as_uuid=True), nullable=False),
+            sa.Column("decided_by", sa.String(255), nullable=False),
             sa.Column(
                 "created_at",
                 sa.DateTime(timezone=True),

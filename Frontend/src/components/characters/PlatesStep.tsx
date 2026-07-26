@@ -74,13 +74,13 @@ export function PlatesStep({
     <div className="flex w-full flex-col gap-6 lg:flex-row lg:gap-10">
       <div className="min-w-0 flex-1">
         <header className="mb-5">
-          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
+          <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-arena-sun">
             Casting booth · Step 02
           </p>
-          <h2 className="mt-2 font-display text-4xl text-paper md:text-5xl">
+          <h2 className="mt-2 font-display text-4xl text-arena-parchment md:text-5xl">
             Face plates
           </h2>
-          <p className="mt-3 max-w-md text-sm text-muted">
+          <p className="mt-3 max-w-md text-sm text-arena-sepia">
             Lock the face from required angles. Upload stills or snap in the live
             booth — same DNA either way.
           </p>
@@ -108,8 +108,8 @@ export function PlatesStep({
             onClick={() => setMode("upload")}
             className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.14em] ${
               mode === "upload"
-                ? "border-accent text-accent"
-                : "border-line text-muted hover:text-paper"
+                ? "border-arena-sun text-arena-sun"
+                : "border-arena-line-dark text-arena-sepia hover:text-arena-parchment"
             }`}
           >
             Upload
@@ -119,8 +119,8 @@ export function PlatesStep({
             onClick={() => setMode("live")}
             className={`border px-3 py-2 font-mono text-[10px] uppercase tracking-[0.14em] ${
               mode === "live"
-                ? "border-accent text-accent"
-                : "border-line text-muted hover:text-paper"
+                ? "border-arena-sun text-arena-sun"
+                : "border-arena-line-dark text-arena-sepia hover:text-arena-parchment"
             }`}
           >
             Live booth
@@ -143,7 +143,7 @@ export function PlatesStep({
                 e.preventDefault();
                 void onFile(e.dataTransfer.files?.[0] ?? null);
               }}
-              className="flex min-h-[220px] flex-col items-center justify-center gap-3 border border-dashed border-line bg-ink/60 px-6 py-10 text-center transition hover:border-accent disabled:opacity-50 cutout"
+              className="flex min-h-[220px] flex-col items-center justify-center gap-3 border border-dashed border-arena-line-dark bg-arena-charcoal/60 px-6 py-10 text-center transition hover:border-arena-sun disabled:opacity-50 cutout"
             >
               {activePlate?.dataUrl ? (
                 // eslint-disable-next-line @next/next/no-img-element
@@ -154,10 +154,10 @@ export function PlatesStep({
                 />
               ) : (
                 <>
-                  <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-accent">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sun">
                     Drop or choose · {plateLabel(activeAngle)}
                   </p>
-                  <p className="max-w-xs text-sm text-muted">
+                  <p className="max-w-xs text-sm text-arena-sepia">
                     {platePrompt(activeAngle)}
                   </p>
                 </>
@@ -177,7 +177,7 @@ export function PlatesStep({
               <button
                 type="button"
                 onClick={clearActive}
-                className="self-start font-mono text-[10px] uppercase tracking-[0.14em] text-muted hover:text-accent"
+                className="self-start font-mono text-[10px] uppercase tracking-[0.14em] text-arena-sepia hover:text-arena-sun"
               >
                 Clear plate
               </button>
@@ -189,7 +189,7 @@ export function PlatesStep({
           <button
             type="button"
             onClick={onBack}
-            className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-muted hover:border-paper hover:text-paper"
+            className="border border-arena-line-dark px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-arena-sepia hover:border-arena-parchment hover:text-arena-parchment"
           >
             Back
           </button>
@@ -197,28 +197,28 @@ export function PlatesStep({
             type="button"
             disabled={!canNext}
             onClick={onNext}
-            className="border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
+            className="border border-arena-sun bg-arena-sun px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-arena-charcoal disabled:cursor-not-allowed disabled:opacity-30"
           >
             Review lock
           </button>
         </div>
       </div>
 
-      <aside className="w-full shrink-0 lg:w-56">
-        <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted">
+      <aside className="w-full shrink-0 lg:w-[18rem]">
+        <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sepia">
           Lock strength
         </p>
-        <p className="mt-2 font-display text-5xl text-paper">
+        <p className="mt-2 font-display text-5xl text-arena-parchment">
           {draft.lockStrength}
-          <span className="text-2xl text-muted">%</span>
+          <span className="text-2xl text-arena-sepia">%</span>
         </p>
-        <div className="mt-3 h-1 w-full bg-line">
+        <div className="mt-3 h-1 w-full bg-arena-line-dark">
           <div
-            className="h-full bg-accent transition-[width] duration-500"
+            className="h-full bg-arena-sun transition-[width] duration-500"
             style={{ width: `${draft.lockStrength}%` }}
           />
         </div>
-        <p className="mt-4 text-xs leading-relaxed text-muted">
+        <p className="mt-4 text-xs leading-relaxed text-arena-sepia">
           Required plates: Front, ¾ L/R, Profile L/R. Expression and Mapper are
           optional continuity.
         </p>

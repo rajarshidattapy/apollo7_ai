@@ -3,13 +3,13 @@
 @import "tailwindcss/utilities";
 
 :root {
-  --background: #0a0a0a;
-  --foreground: #f2efe9;
-  --accent: #e10600;
-  --line: #2a2a2a;
-  --surface: #1a1a1a;
-  --charcoal: #121212;
-  --muted: #8a8580;
+  --background: #141210;
+  --foreground: #e8d9a8;
+  --accent: #d4722a;
+  --line: #2e2a24;
+  --surface: #252017;
+  --charcoal: #1c1914;
+  --muted: #8a7d68;
 }
 
 html {
@@ -34,7 +34,7 @@ body {
 }
 
 :focus-visible {
-  outline: 1px solid #e10600;
+  outline: 1px solid #d4722a;
   outline-offset: 2px;
 }
 
@@ -52,16 +52,16 @@ body {
     pointer-events: none;
     position: absolute;
     inset: 0;
-    z-index: 20;
-    opacity: 0.09;
+    z-index: 0;
+    opacity: 0.06;
     mix-blend-mode: overlay;
     background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   }
 
   .focus-frame {
     box-shadow:
-      0 0 0 1px #e10600,
-      inset 0 0 0 1px rgba(225, 6, 0, 0.35);
+      0 0 0 1px #d4722a,
+      inset 0 0 0 1px rgba(212, 114, 42, 0.35);
   }
 
   .cutout {
@@ -92,52 +92,52 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0a0a0a;
+  background: #141210;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #2a2a2a;
+  background: #2e2a24;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #e10600;
+  background: #d4722a;
 }
 
-/* React Flow base skin */
+/* React Flow base skin — Arena */
 .react-flow__background {
-  background: #121212 !important;
+  background: #1c1914 !important;
 }
 
 .react-flow__controls {
-  border: 1px solid #2a2a2a !important;
+  border: 1px solid #2e2a24 !important;
   border-radius: 0 !important;
   overflow: hidden;
   box-shadow: none !important;
 }
 
 .react-flow__controls-button {
-  background: #1a1a1a !important;
-  border-bottom: 1px solid #2a2a2a !important;
-  fill: #f2efe9 !important;
+  background: #252017 !important;
+  border-bottom: 1px solid #2e2a24 !important;
+  fill: #e8d9a8 !important;
 }
 
 .react-flow__controls-button:hover {
-  background: #0a0a0a !important;
+  background: #141210 !important;
 }
 
 .react-flow__minimap {
-  background: #0a0a0a !important;
-  border: 1px solid #2a2a2a !important;
+  background: #141210 !important;
+  border: 1px solid #2e2a24 !important;
   border-radius: 0 !important;
 }
 
 .react-flow__edge-path {
-  stroke: #8a8580;
+  stroke: #8a7d68;
 }
 
 .react-flow__edge.selected .react-flow__edge-path,
 .react-flow__edge:focus .react-flow__edge-path {
-  stroke: #e10600;
+  stroke: #d4722a;
 }
 
 .react-flow__attribution {

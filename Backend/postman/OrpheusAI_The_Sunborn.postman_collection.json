@@ -1,0 +1,546 @@
+{
+  "info": {
+    "_postman_id": "orpheus-the-sunborn",
+    "name": "OrpheusAI — The Sunborn",
+    "description": "Full flow for **The Sunborn**: Health → Project → Upload/Add Script → Analyze → Generate Screenplay → Approve → Scenes → Video Gen Prompt.\n\n**Before running:**\n1. Backend: `python run.py`\n2. `OPENAI_API_KEY` + Lakebase creds in `Backend/.env`\n3. Use environment **OrpheusAI Local** (or collection vars)\n\n**Run order:** top → bottom, or Collection Runner.\nAnalyze / Generate / Video-gen can each take 1–3 minutes.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "user_id",
+      "value": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "key": "project_id",
+      "value": ""
+    },
+    {
+      "key": "scene_id",
+      "value": ""
+    },
+    {
+      "key": "script_txt_path",
+      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.txt"
+    },
+    {
+      "key": "script_docx_path",
+      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.docx"
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.add({ key: 'X-User-Id', value: pm.collectionVariables.get('user_id') });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "0 — Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('DB healthy', () => pm.expect(pm.response.json().database).to.eql('healthy'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "Root",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 — Project Setup",
+      "item": [
+        {
+          "name": "Create Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('project_id', json.id);",
+                  "console.log('project_id =', json.id);",
+                  "pm.test('DRAFT', () => pm.expect(json.status).to.eql('DRAFT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"The Sunborn\",\n  \"source_language\": \"en\",\n  \"target_languages\": [\n    \"en\"\n  ],\n  \"genre\": \"sci-fi\",\n  \"target_audience\": \"general\",\n  \"target_duration_seconds\": 600,\n  \"output_formats\": [\n    \"audio\",\n    \"video\"\n  ],\n  \"creative_preferences\": {\n    \"tone\": [\n      \"epic\",\n      \"dystopian\",\n      \"mythic\"\n    ],\n    \"pacing\": \"moderate\",\n    \"narration_style\": \"cinematic\",\n    \"visual_style\": \"ruined Greco-Gothic dystopia at sunrise\"\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Title', () => pm.expect(pm.response.json().title).to.include('Sunborn'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}"
+          }
+        },
+        {
+          "name": "Get Project Status",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 — Upload Script",
+      "item": [
+        {
+          "name": "Add Source (full story text)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Has text', () => pm.expect(pm.response.json().normalized_text).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"THE SUNBORN\\nScene: The AwakeningLocation: Ruined Temple of Apollo, Central VarekTime: SunriseDuration: Approximately 90 seconds\\n\\nEXT. VAREK CITY — SUNRISE\\nA vast dystopian city stretches beneath a pale, lifeless sky.\\nIts architecture resembles an ancient European capital rebuilt around the ruins of Greek mythology. Crumbling Gothic buildings stand beside shattered marble monuments. Broken statues of gods overlook abandoned streets filled with sand.\\nDry wind moves through the city, carrying dust, torn paper, and grey ash between the buildings.\\nThe city was once magnificent.\\nNow, its windows are broken, its towers are collapsing, and its streets are filled with the sick and starving.\\nExhausted civilians lie beneath damaged stone archways. Some cough violently into torn pieces of cloth. Others search through the remains of abandoned shops for food and medicine.\\nAn old woman holds an unconscious child beside a dry fountain.\\nNo one stops to help.\\nSFX: [dry wind howling between buildings]SFX: [distant coughing]SFX: [loose metal signs creaking]MUSIC: [low, mournful choir]\\nAt the centre of the city stands the ruined TEMPLE OF APOLLO.\\nIts enormous marble pillars have been shattered. The temple’s golden decorations have been stripped away, and the statue of Apollo lies broken across its entrance.\\nHalf of the god’s face has disappeared beneath the sand.\\nFar beyond the temple, visible through the dusty air, rises the palace of the city’s ruler.\\nThe palace is a colossal black structure that dominates the skyline.\\nLong, linear rods extend horizontally from its central tower at unnatural angles. Small red lights blink along each rod like watchful mechanical eyes.\\nThe building feels less like a royal residence and more like a machine constructed to control the entire city.\\n\\nINT. RUINED TEMPLE OF APOLLO — CONTINUOUS\\nSunlight enters through the temple’s collapsed roof.\\nSand flows across the cracked marble floor in thin streams.\\nAt the centre of the temple lies AERON, motionless beneath the remains of Apollo’s fallen statue.\\nHis clothes are torn. His body is covered in wounds, and dried blood stains the stone beneath him.\\nHis chest does not move.\\nOnly moments ago, he died here.\\nA ring remains upon his finger.\\nAn ancient image of the sun is engraved into its golden surface.\\nThe dry wind passes over Aeron’s body.\\nSand slowly begins covering his hand.\\nThen the rising sun breaks through the clouds.\\nA single ray of light enters through the collapsed ceiling and strikes Aeron’s ring.\\nThe golden symbol begins to glow.\\nSFX: [faint celestial resonance]\\nThe sand surrounding his hand is pushed away.\\nA second ray of sunlight strikes the ring.\\nIts glow intensifies.\\nGolden veins of energy spread from the ring, moving across Aeron’s fingers, along his arm, and into his chest.\\nThe temple begins to tremble.\\nDust falls from the broken pillars. Small fragments of marble rise from the floor and hover in the air.\\nA pulse erupts from Aeron’s chest.\\nSFX: [single thunderous heartbeat]\\nHis wounds begin closing.\\nBroken bones force themselves back into place.\\nAnother pulse follows.\\nSFX: [second heartbeat, louder]\\nAeron’s eyes suddenly open.\\nThey burn with raging golden light.\\nA massive explosion of solar energy erupts from his body.\\nSFX: [deafening blast of energy]\\nThe shock wave travels through the temple, throwing sand and rubble in every direction. The remaining pillars fracture as a column of golden light tears through the roof and reaches the sky.\\nThe sick civilians outside shield their eyes.\\nFor the first time in years, warm sunlight touches the streets.\\nAt the centre of the blast, Aeron levitates above the temple floor.\\nHis wounded body transforms.\\nHis shoulders broaden. His muscles become larger and powerfully defined. The remains of his clothing and armour burn away, replaced by a radiant layer of golden energy.\\nHis hair rises and turns brilliant yellow, glowing like living fire.\\nBeams of concentrated sunlight rage inside his eyes.\\nAeron looks down at his transformed hands.\\nGolden energy flows between his fingers.\\nAERON[breathless, confused]I was dead...\\nA deep, ancient voice moves through the temple.\\nIt seems to come from the broken statue of Apollo, the ring, and the sunlight itself.\\nVOICE OF APOLLO[ethereal]The sun does not die.\\nAeron slowly turns toward the ruined entrance.\\nThrough the broken pillars, he sees the sick people lying in the streets.\\nHe sees the starving child beside the dry fountain.\\nHe sees the remains of the city his rulers destroyed.\\nFinally, his glowing eyes settle upon the black palace in the distance.\\nThe red lights along its horizontal rods begin activating one after another, detecting the enormous surge of energy inside the temple.\\nAeron’s confusion becomes rage.\\nHis fists tighten.\\nSolar energy erupts around his body, forming a burning golden aura.\\nAERON[furious]Then let them face its wrath.\\nAeron launches upward.\\nThe force of his departure shatters the marble beneath him, leaving a burning symbol of the sun carved into the temple floor.\\nHe tears through the collapsed roof and rises high above the city.\\n\\nEXT. SKY ABOVE VAREK — CONTINUOUS\\nAeron hovers above the ruined city.\\nHis muscular body radiates golden energy. His yellow hair burns against the grey sky, and powerful rays shine from his raging eyes.\\nBelow him, thousands of suffering citizens look upward.\\nThe dust clouds separate around his body.\\nFor the first time, sunlight begins spreading across Varek.\\nAeron turns toward the ruler’s palace.\\nHe shoots forward like a golden comet, flying over the broken buildings and directly toward the capital’s black tower.\\n\\nINT. BLACK PALACE — OBSERVATION CHAMBER — CONTINUOUS\\nA vast chamber overlooks the entire city.\\nBlack metal walls rise around a floor of polished obsidian. Narrow windows provide a direct view of the Temple of Apollo.\\nAt the centre of the chamber stands THE BLACK KING.\\nHe wears enormous black knight armour and a long, heavy cape.\\nHis face is completely hidden behind a dark, featureless helmet.\\nOutside the windows, the palace’s horizontal rods rotate toward Aeron. Their small red lights blink faster as they track his movement.\\nA golden figure rapidly approaches through the dusty sky.\\nSeveral royal guards step backward.\\nROYAL GUARD[nervous]Your Majesty... something has emerged from the temple.\\nThe Black King remains perfectly still.\\nGolden light reflects across his black armour.\\nHis gloved hand slowly tightens around the handle of his sword.\\nTHE BLACK KING[calm, menacing]Not something.\\nAeron breaks through the final wall of dust surrounding the palace.\\nHis burning yellow eyes are now clearly visible.\\nThe Black King tilts his helmet slightly.\\nTHE BLACK KINGSomeone.\\nThe red lights surrounding the palace turn solid.\\nIts defensive weapons begin awakening.\\nTHE BLACK KINGA dead man has returned for his king.\\nCUT TO BLACK.\\nSFX: [approaching sonic boom]\\nTITLE CARD: THE SUNBORN\"\n}"
+            }
+          }
+        },
+        {
+          "name": "Upload Script File (.txt) — optional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.txt",
+                  "description": "Or pick any .txt / .docx / .pdf in Postman UI"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/upload-script-file",
+            "description": "Use this OR Add Source text — not both unless you want multiple sources."
+          }
+        },
+        {
+          "name": "Upload Script File (.docx) — optional",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "body": {
+              "mode": "formdata",
+              "formdata": [
+                {
+                  "key": "file",
+                  "type": "file",
+                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.docx",
+                  "description": "The Sunborn.docx"
+                }
+              ]
+            },
+            "url": "{{base_url}}/v1/projects/{{project_id}}/upload-script-file"
+          }
+        },
+        {
+          "name": "List Sources",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('At least one source', () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 — Screenplay Flow",
+      "item": [
+        {
+          "name": "Get Performance Tags",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tags"
+          }
+        },
+        {
+          "name": "Analyze Script (OpenAI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Has analysis', () => pm.expect(json.analysis).to.be.an('object'));",
+                  "console.log('genre =', json.analysis.primary_genre);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analyze"
+          }
+        },
+        {
+          "name": "Get Analysis",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analysis"
+          }
+        },
+        {
+          "name": "Generate Screenplay (OpenAI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Has scenes', () => pm.expect(json.screenplay.scenes.length).to.be.above(0));",
+                  "console.log('scenes =', json.screenplay.scenes.length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/generate"
+          }
+        },
+        {
+          "name": "Get Screenplay",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay"
+          }
+        },
+        {
+          "name": "Tweak Screenplay (optional)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('OK', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tweak",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instruction\": \"Heighten the mythic dystopian tone and keep Aeron's awakening cinematic and intense.\",\n  \"preserve\": [\n    \"character names\",\n    \"core plot\",\n    \"ending\"\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "Approve Screenplay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 — Scenes",
+      "item": [
+        {
+          "name": "Plan Scenes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Accepted/OK', () => pm.expect(pm.response.code).to.be.oneOf([200, 202]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/plan"
+          }
+        },
+        {
+          "name": "List Scenes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const scenes = pm.response.json();",
+                  "if (scenes.length > 0) {",
+                  "  const id = scenes[0].id || scenes[0].scene_id;",
+                  "  if (id) pm.collectionVariables.set('scene_id', id);",
+                  "  console.log('scene_id =', id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes"
+          }
+        },
+        {
+          "name": "Get First Scene",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/{{scene_id}}"
+          }
+        },
+        {
+          "name": "Approve First Scene",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/{{scene_id}}/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 — Video Gen Prompt",
+      "item": [
+        {
+          "name": "Generate Video Gen Prompt (OpenAI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const json = pm.response.json();",
+                  "pm.test('Has scene_prompts', () => pm.expect(json.scene_prompts.length).to.be.above(0));",
+                  "pm.test('Has character_prompts', () => pm.expect(json.character_prompts.length).to.be.above(0));",
+                  "pm.test('Has screenplay', () => pm.expect(json.screenplay).to.be.an('object'));",
+                  "console.log('clips=', json.scene_prompts.length, 'chars=', json.character_prompts.map(c => c.name));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/video-gen-prompt"
+          }
+        },
+        {
+          "name": "Get Cached Video Gen Prompt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/video-gen-prompt"
+          }
+        }
+      ]
+    },
+    {
+      "name": "6 — Wrap-up",
+      "item": [
+        {
+          "name": "List Characters",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/characters"
+          }
+        },
+        {
+          "name": "List Reviews",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/reviews"
+          }
+        },
+        {
+          "name": "Final Project Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "console.log(pm.response.json());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    }
+  ]
+}

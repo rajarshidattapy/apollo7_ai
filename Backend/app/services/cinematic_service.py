@@ -221,7 +221,7 @@ class CinematicProductionService:
     async def create(
         self,
         session: AsyncSession,
-        owner_id: UUID,
+        owner_id: str,
         data: CinematicProjectCreate,
     ) -> CinematicProjectResponse:
         project = ProjectORM(
@@ -287,7 +287,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> CinematicProjectResponse:
         project = await self._get_owned(session, project_id, owner_id)
         artifacts = await self._latest_artifacts(session, project.id)
@@ -331,7 +331,7 @@ class CinematicProductionService:
     async def list_projects(
         self,
         session: AsyncSession,
-        owner_id: UUID,
+        owner_id: str,
     ) -> list[CinematicProjectResponse]:
         result = await session.execute(
             select(ProjectORM.id)
@@ -351,7 +351,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         gate: ApprovalGate,
         decision: ApprovalDecision,
         *,
@@ -435,7 +435,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         artifact_id: UUID,
         *,
         instruction: str,
@@ -556,7 +556,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         *,
         scene_id: str,
         asset_id: str,
@@ -675,7 +675,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         *,
         instruction: str | None = None,
     ) -> CinematicProjectResponse:
@@ -1062,7 +1062,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> Path:
         await self._get_owned(session, project_id, owner_id)
         artifact = await self._latest_artifact(
@@ -1095,7 +1095,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> VideoServicePackage:
         project = await self._get_owned(session, project_id, owner_id)
         return await self._compile_provider_package(session, project)
@@ -1209,7 +1209,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> CinematicProjectResponse:
         project = await self._get_owned(session, project_id, owner_id)
         if self.settings.cinematic_media_mode == "services":
@@ -1272,7 +1272,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         asset_type: str,
         entity_id: str,
     ) -> tuple[Path, str]:
@@ -1308,7 +1308,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
         job_id: str,
         asset_id: str,
         version: int | None,
@@ -3727,7 +3727,7 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project_id: UUID,
-        owner_id: UUID,
+        owner_id: str,
     ) -> ProjectORM:
         result = await session.execute(
             select(ProjectORM).where(

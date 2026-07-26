@@ -2,7 +2,19 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.domain.continuity import (
+    ContinuityBridge,
+    FinalAudioSpec,
+    KeyframeSpec,
+    NegativeConstraints,
+    ShotContinuityPlan,
+)
 from app.domain.enums import GenerationType
+from app.domain.production_bible import (
+    CharacterBibleEntry,
+    LocationBibleEntry,
+    StyleBible,
+)
 
 
 class MediaGenerationInput(BaseModel):
@@ -13,6 +25,30 @@ class MediaGenerationInput(BaseModel):
     language: str = "en"
     character_references: list[dict] = Field(default_factory=list)
     audio_reference_url: str | None = None
+
+    # Visual continuity context for the media service
+    style_bible: StyleBible | None = None
+    character_bibles: list[CharacterBibleEntry] = Field(default_factory=list)
+    location_bible: LocationBibleEntry | None = None
+    shot_plan: ShotContinuityPlan | None = None
+    continuity: ContinuityBridge | None = None
+    start_keyframe: KeyframeSpec | None = None
+    end_keyframe: KeyframeSpec | None = None
+    final_audio: FinalAudioSpec | None = None
+    negative_constraints: NegativeConstraints = Field(default_factory=NegativeConstraints)
+
+    def build_negative_prompt(self) -> str:
+        base = [p.strip() for p in (self.negative_prompt or "").split(",") if p.strip()]
+        merged = base + self.negative_constraints.as_prompt_lines()
+        # de-dupe preserving order
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in merged:
+            key = item.lower()
+            if key not in seen:
+                seen.add(key)
+                out.append(item)
+        return ", ".join(out)
 
 
 class MediaGenerationRequest(BaseModel):

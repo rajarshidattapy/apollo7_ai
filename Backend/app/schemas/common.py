@@ -44,7 +44,7 @@ class ProjectUpdateRequest(BaseModel):
 
 class ProjectResponse(BaseModel):
     id: UUID
-    owner_id: UUID
+    owner_id: str
     title: str
     status: ProjectStatus
     source_language: str

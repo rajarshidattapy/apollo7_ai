@@ -1,7 +1,15 @@
 "use client";
 
 import Image from "next/image";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import {
+  FormEvent,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   type ApprovalGate,
   type CinematicProject,
@@ -203,12 +211,18 @@ function AuthenticatedMedia({
   alt: string;
   className: string;
 }) {
+  const { getToken, isSignedIn } = useAuth();
+  const authToken = useCallback(() => getToken(), [getToken]);
   const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!isSignedIn) {
+      setObjectUrl(null);
+      return;
+    }
     let active = true;
     let nextUrl: string | null = null;
-    void downloadCinematicAsset(assetUrl)
+    void downloadCinematicAsset(authToken, assetUrl)
       .then((blob) => {
         if (!active) return;
         nextUrl = URL.createObjectURL(blob);
@@ -221,7 +235,7 @@ function AuthenticatedMedia({
       active = false;
       if (nextUrl) URL.revokeObjectURL(nextUrl);
     };
-  }, [assetUrl]);
+  }, [assetUrl, authToken, isSignedIn]);
 
   if (!objectUrl) {
     return (
@@ -644,6 +658,8 @@ function ProjectForm({
   onCreated: (project: CinematicProject) => void;
   providers: ProviderCapability[];
 }) {
+  const { getToken } = useAuth();
+  const authToken = useCallback(() => getToken(), [getToken]);
   const [title, setTitle] = useState("");
   const [story, setStory] = useState("");
   const [genre, setGenre] = useState("cinematic drama");
@@ -676,7 +692,7 @@ function ProjectForm({
     }
     setSubmitting(true);
     try {
-      const project = await createCinematicProject({
+      const project = await createCinematicProject(authToken, {
         title: title.trim() || "Untitled cinematic short",
         story: story.trim(),
         genre: genre.trim() || "cinematic drama",
@@ -897,6 +913,8 @@ function LoadingWorkspace() {
 }
 
 export function ProductionWorkspace() {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const authToken = useCallback(() => getToken(), [getToken]);
   const [projects, setProjects] = useState<CinematicProject[]>([]);
   const [providers, setProviders] = useState<ProviderCapability[]>([]);
   const [project, setProject] = useState<CinematicProject | null>(null);
@@ -910,13 +928,13 @@ export function ProductionWorkspace() {
   const [masterUrl, setMasterUrl] = useState<string | null>(null);
   const syncingRef = useRef(false);
 
-  async function load() {
+  const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
       const [available, capabilities] = await Promise.all([
-        listCinematicProjects(),
-        listCinematicProviders(),
+        listCinematicProjects(authToken),
+        listCinematicProviders(authToken),
       ]);
       setProjects(available);
       setProviders(capabilities);
@@ -931,11 +949,17 @@ export function ProductionWorkspace() {
     } finally {
       setLoading(false);
     }
-  }
+  }, [authToken]);
 
   useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn) {
+      setLoading(false);
+      setError("Sign in to open the production studio.");
+      return;
+    }
     void load();
-  }, []);
+  }, [isLoaded, isSignedIn, load]);
 
   const shouldPoll =
     Boolean(project) &&
@@ -963,7 +987,7 @@ export function ProductionWorkspace() {
       }
       syncingRef.current = true;
       try {
-        const snapshot = await syncCinematicProject(projectId);
+        const snapshot = await syncCinematicProject(authToken, projectId);
         if (!active) return;
         setProject(snapshot);
         setProjects((current) =>
@@ -989,7 +1013,7 @@ export function ProductionWorkspace() {
       active = false;
       if (timer) clearTimeout(timer);
     };
-  }, [activeProjectId, shouldPoll]);
+  }, [activeProjectId, authToken, shouldPoll]);
 
   useEffect(() => {
     if (!project?.pending_gate) {
@@ -1055,7 +1079,7 @@ export function ProductionWorkspace() {
       project &&
       (project.stage === "final_cut_review" || project.stage === "completed")
     ) {
-      void downloadCinematicMaster(project.id)
+      void downloadCinematicMaster(authToken, project.id)
         .then((blob) => {
           if (!active) return;
           objectUrl = URL.createObjectURL(blob);
@@ -1075,7 +1099,7 @@ export function ProductionWorkspace() {
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [project]);
+  }, [authToken, project]);
 
   const selectedArtifact = useMemo(
     () =>
@@ -1095,6 +1119,7 @@ export function ProductionWorkspace() {
     setError(null);
     try {
       const result = await decideProductionGate(
+        authToken,
         project.id,
         project.pending_gate,
         "approved",
@@ -1120,6 +1145,7 @@ export function ProductionWorkspace() {
     setError(null);
     try {
       const result = await reviseProductionArtifact(
+        authToken,
         project.id,
         selectedArtifact.id,
         revisionInstruction.trim(),
@@ -1149,6 +1175,7 @@ export function ProductionWorkspace() {
     setError(null);
     try {
       const result = await reviseProviderSceneAsset(
+        authToken,
         project.id,
         selectedProviderAsset.sceneId,
         selectedProviderAsset.assetId,
@@ -1178,7 +1205,7 @@ export function ProductionWorkspace() {
     setWorking(true);
     setError(null);
     try {
-      const snapshot = await syncCinematicProject(project.id);
+      const snapshot = await syncCinematicProject(authToken, project.id);
       setProject(snapshot);
       setProjects((current) =>
         current.map((item) => (item.id === snapshot.id ? snapshot : item)),
@@ -1199,7 +1226,7 @@ export function ProductionWorkspace() {
     setWorking(true);
     setError(null);
     try {
-      const result = await retryCinematicProduction(project.id);
+      const result = await retryCinematicProduction(authToken, project.id);
       setProject(result.project);
       setProjects((current) =>
         current.map((item) =>

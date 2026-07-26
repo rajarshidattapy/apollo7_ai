@@ -1,10 +1,5 @@
-import StubPage from "@/components/shell/StubPage";
+import { SettingsStudio } from "@/components/settings/SettingsStudio";
 
 export default function SettingsPage() {
-  return (
-    <StubPage
-      title="Settings"
-      line="Account, AI providers, workspace, and export preferences — quiet utilities for a loud studio."
-    />
-  );
+  return <SettingsStudio />;
 }

@@ -79,13 +79,13 @@ class CharacterWorker:
         self.request = read_json(self.paths.request)
         if generator is not None:
             self.generator = generator
-        elif args.openai_proxy_url:
+        elif getattr(args, "openai_proxy_url", ""):
             proxy = DatabricksAppImageProxy(
                 proxy_url=args.openai_proxy_url,
-                proxy_app_name=args.openai_proxy_app_name,
+                proxy_app_name=getattr(args, "openai_proxy_app_name", "") or "",
                 proxy_token=_load_secret(
                     args.secret_scope,
-                    args.proxy_token_key,
+                    getattr(args, "proxy_token_key", "worker_proxy_token"),
                 ),
             )
             self.generator = OpenAIImageGenerator(

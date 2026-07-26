@@ -1,7 +1,4 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
-const USER_ID =
-  process.env.NEXT_PUBLIC_ORPHEUS_USER_ID ??
-  "11111111-1111-4111-8111-111111111111";
+import { backendFetch, type GetToken } from "@/lib/api";
 
 export type ProductionStage =
   | "idea"
@@ -112,13 +109,6 @@ export class CinematicApiError extends Error {
   }
 }
 
-function headers(includeJson = true): HeadersInit {
-  return {
-    "X-User-Id": USER_ID,
-    ...(includeJson ? { "Content-Type": "application/json" } : {}),
-  };
-}
-
 async function parse<T>(response: Response): Promise<T> {
   if (response.ok) return response.json() as Promise<T>;
   let message = "Orpheus could not complete that production action.";
@@ -134,97 +124,112 @@ async function parse<T>(response: Response): Promise<T> {
   throw new CinematicApiError(message, response.status);
 }
 
-export async function listCinematicProjects(): Promise<CinematicProject[]> {
-  const response = await fetch(`${API_BASE}/v1/cinematic/projects`, {
-    headers: headers(false),
-    cache: "no-store",
-  });
+export async function listCinematicProjects(
+  getToken: GetToken,
+): Promise<CinematicProject[]> {
+  const response = await backendFetch(
+    "/v1/cinematic/projects",
+    { cache: "no-store" },
+    getToken,
+  );
   return parse<CinematicProject[]>(response);
 }
 
-export async function listCinematicProviders(): Promise<ProviderCapability[]> {
-  const response = await fetch(`${API_BASE}/v1/cinematic/providers`, {
-    headers: headers(false),
-    cache: "no-store",
-  });
+export async function listCinematicProviders(
+  getToken: GetToken,
+): Promise<ProviderCapability[]> {
+  const response = await backendFetch(
+    "/v1/cinematic/providers",
+    { cache: "no-store" },
+    getToken,
+  );
   return parse<ProviderCapability[]>(response);
 }
 
 export async function getCinematicProject(
+  getToken: GetToken,
   projectId: string,
 ): Promise<CinematicProject> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}`,
     {
-      headers: headers(false),
       cache: "no-store",
     },
+    getToken,
   );
   return parse<CinematicProject>(response);
 }
 
 export async function syncCinematicProject(
+  getToken: GetToken,
   projectId: string,
 ): Promise<CinematicProject> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/sync`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/sync`,
     {
       method: "POST",
-      headers: headers(false),
       cache: "no-store",
     },
+    getToken,
   );
   return parse<CinematicProject>(response);
 }
 
 export async function createCinematicProject(
+  getToken: GetToken,
   input: CreateCinematicProject,
 ): Promise<CinematicProject> {
-  const response = await fetch(`${API_BASE}/v1/cinematic/projects`, {
-    method: "POST",
-    headers: headers(),
-    body: JSON.stringify(input),
-  });
+  const response = await backendFetch(
+    "/v1/cinematic/projects",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    getToken,
+  );
   return parse<CinematicProject>(response);
 }
 
 export async function decideProductionGate(
+  getToken: GetToken,
   projectId: string,
   gate: ApprovalGate,
   decision: "approved" | "rejected",
   notes?: string,
 ): Promise<CommandResponse> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/gates/${gate}`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/gates/${gate}`,
     {
       method: "POST",
-      headers: headers(),
       body: JSON.stringify({ decision, notes: notes || undefined }),
     },
+    getToken,
   );
   return parse<CommandResponse>(response);
 }
 
 export async function reviseProductionArtifact(
+  getToken: GetToken,
   projectId: string,
   artifactId: string,
   instruction: string,
 ): Promise<CommandResponse> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/artifacts/${artifactId}/revisions`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/artifacts/${artifactId}/revisions`,
     {
       method: "POST",
-      headers: headers(),
       body: JSON.stringify({
         instruction,
         preserve: ["all approved production facts not named in the instruction"],
       }),
     },
+    getToken,
   );
   return parse<CommandResponse>(response);
 }
 
 export async function reviseProviderSceneAsset(
+  getToken: GetToken,
   projectId: string,
   sceneId: string,
   assetId: string,
@@ -232,42 +237,45 @@ export async function reviseProviderSceneAsset(
   expectedSceneVersion: number,
   expectedAssetVersion: number,
 ): Promise<CommandResponse> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/provider-scenes/${sceneId}/assets/${assetId}/revisions`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/provider-scenes/${sceneId}/assets/${assetId}/revisions`,
     {
       method: "POST",
-      headers: headers(),
       body: JSON.stringify({
         instruction,
         expected_scene_version: expectedSceneVersion,
         expected_asset_version: expectedAssetVersion,
       }),
     },
+    getToken,
   );
   return parse<CommandResponse>(response);
 }
 
 export async function retryCinematicProduction(
+  getToken: GetToken,
   projectId: string,
   instruction?: string,
 ): Promise<CommandResponse> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/retry`,
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/retry`,
     {
       method: "POST",
-      headers: headers(),
       body: JSON.stringify({ instruction: instruction || undefined }),
     },
+    getToken,
   );
   return parse<CommandResponse>(response);
 }
 
 export async function downloadCinematicMaster(
+  getToken: GetToken,
   projectId: string,
 ): Promise<Blob> {
-  const response = await fetch(
-    `${API_BASE}/v1/cinematic/projects/${projectId}/master`,
-    { headers: headers(false), cache: "no-store" },
+  const response = await backendFetch(
+    `/v1/cinematic/projects/${projectId}/master`,
+    { cache: "no-store" },
+    getToken,
   );
   if (!response.ok) {
     await parse<never>(response);
@@ -275,14 +283,18 @@ export async function downloadCinematicMaster(
   return response.blob();
 }
 
-export async function downloadCinematicAsset(assetUrl: string): Promise<Blob> {
+export async function downloadCinematicAsset(
+  getToken: GetToken,
+  assetUrl: string,
+): Promise<Blob> {
   if (!assetUrl.startsWith("/v1/cinematic/")) {
     throw new CinematicApiError("Production asset URL is invalid.", 400);
   }
-  const response = await fetch(`${API_BASE}${assetUrl}`, {
-    headers: headers(false),
-    cache: "no-store",
-  });
+  const response = await backendFetch(
+    assetUrl,
+    { cache: "no-store" },
+    getToken,
+  );
   if (!response.ok) {
     await parse<never>(response);
   }

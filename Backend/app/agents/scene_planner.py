@@ -4,7 +4,8 @@ from uuid import uuid4
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.agents.base import AgentContext, AgentResult
-from app.domain.enums import SceneStatus
+from app.domain.continuity import SceneVisualPackage
+from app.domain.enums import SceneStatus, SceneTransitionType
 from app.domain.scene import AudioDirection, DialogueLine, EmotionalArc, NarrationLine, ScenePlan
 from app.domain.scene import VisualDirection
 from app.models.orm import AgentRunORM, SceneORM
@@ -52,9 +53,20 @@ class ScenePlannerAgent:
                         for n in scene_data.get("narration", [])
                     ],
                     shot_plan=[],
+                    visual_package=SceneVisualPackage(
+                        location_name=scene_data.get("location"),
+                        transition_into_scene=SceneTransitionType.LOCATION_CUT
+                        if scene_data.get("sequence_number", 1) > 1
+                        else SceneTransitionType.CONTINUOUS,
+                        character_bible_ids=[],
+                    ),
                     audio_direction=AudioDirection(),
                     visual_direction=VisualDirection(),
-                    continuity_requirements=[],
+                    continuity_requirements=[
+                        "no identity drift",
+                        "no unauthorized wardrobe changes",
+                        "preserve screen direction across cuts",
+                    ],
                     status=SceneStatus.PLANNED,
                     version=1,
                 )
