@@ -171,10 +171,7 @@ export function CharacterLibrary() {
               {
                 ...character,
                 projectId: status.project_id ?? character.projectId,
-                jobStatus:
-                  status.status === "completed_with_warnings"
-                    ? "completed_with_warnings"
-                    : "completed",
+                jobStatus: status.status,
               },
               assets,
             ),
@@ -197,8 +194,7 @@ export function CharacterLibrary() {
           upsert({
             ...character,
             projectId: status.project_id ?? character.projectId,
-            jobStatus:
-              status.status === "deleted" ? "cancelled" : status.status,
+            jobStatus: status.status,
           });
         }
       } catch {
