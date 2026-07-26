@@ -27,7 +27,8 @@ export type CharacterJobStatus =
   | "completed"
   | "completed_with_warnings"
   | "failed"
-  | "cancelled";
+  | "cancelled"
+  | "deleted";
 
 export interface CharacterJobAssets {
   source?: string | null;
