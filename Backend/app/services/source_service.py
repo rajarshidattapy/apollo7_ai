@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import AppError
+from app.core.script_parsers import parse_script_file
 from app.core.storage import build_storage_key, get_storage
 from app.domain.enums import ProjectStatus, SourceType
 from app.models.orm import ProjectORM, SourceAssetORM
@@ -42,16 +43,7 @@ class SourceService:
             normalized_text=normalized,
         )
         session.add(source)
-
-        if project.status == ProjectStatus.DRAFT:
-            await orchestration_engine.transition_project(
-                session,
-                project,
-                ProjectStatus.INGESTING_SOURCE,
-                project.current_workflow_run_id,
-                event_type="source_ingested",
-            )
-
+        await self._mark_ingesting(session, project)
         await session.flush()
         return _to_response(source)
 
@@ -82,7 +74,51 @@ class SourceService:
             normalized_text=normalized_text,
         )
         session.add(source)
+        await self._mark_ingesting(session, project)
+        await session.flush()
+        return _to_response(source)
 
+    async def upload_script_file(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+        filename: str,
+        mime_type: str | None,
+        content: bytes,
+    ) -> SourceResponse:
+        """Parse .txt / .docx / .pdf into normalized script text, then store as source."""
+        normalized_text, resolved_mime = parse_script_file(
+            filename=filename,
+            content=content,
+            mime_type=mime_type,
+        )
+
+        storage = get_storage()
+        key = build_storage_key(project.id, "scripts", filename)
+        await storage.put(key, content, resolved_mime)
+
+        lower = filename.lower()
+        source_type = SourceType.TEXT if lower.endswith(".txt") else SourceType.DOCUMENT
+
+        source = SourceAssetORM(
+            project_id=project.id,
+            source_type=source_type,
+            original_filename=filename,
+            mime_type=resolved_mime,
+            storage_key=key,
+            normalized_text=normalized_text,
+            metadata_={
+                "upload_kind": "script_file",
+                "char_count": len(normalized_text),
+                "word_count": len(normalized_text.split()),
+            },
+        )
+        session.add(source)
+        await self._mark_ingesting(session, project)
+        await session.flush()
+        return _to_response(source)
+
+    async def _mark_ingesting(self, session: AsyncSession, project: ProjectORM) -> None:
         if project.status == ProjectStatus.DRAFT:
             await orchestration_engine.transition_project(
                 session,
@@ -91,9 +127,6 @@ class SourceService:
                 project.current_workflow_run_id,
                 event_type="source_ingested",
             )
-
-        await session.flush()
-        return _to_response(source)
 
     async def list_sources(
         self,

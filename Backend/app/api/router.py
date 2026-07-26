@@ -9,6 +9,7 @@ from app.api.v1 import (
     projects,
     reviews,
     scenes,
+    script_upload,
     scripts,
     sources,
     video_gen_prompt,
@@ -22,6 +23,7 @@ api_router.include_router(character_jobs.router)
 api_router.include_router(video_jobs.router)
 api_router.include_router(projects.router)
 api_router.include_router(media_assets.router)
+api_router.include_router(script_upload.router)
 api_router.include_router(sources.router)
 api_router.include_router(scripts.router)
 api_router.include_router(characters.router)
