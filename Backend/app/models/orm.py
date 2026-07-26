@@ -127,6 +127,21 @@ class CharacterNormalizationJobORM(TimestampMixin, Base):
     )
 
 
+class VideoJobORM(TimestampMixin, Base):
+    """Tracks Video microservice jobs owned by a Backend user/project."""
+
+    __tablename__ = "video_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("projects.id"), index=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(64), default="accepted")
+    stage: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
+
+
 class SceneORM(TimestampMixin, Base):
     __tablename__ = "scenes"
 

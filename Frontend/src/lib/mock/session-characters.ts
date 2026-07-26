@@ -218,6 +218,18 @@ export function characterJobComplete(character: MockCharacter): boolean {
   );
 }
 
+/** True when CharacterLockWizard persisted via Backend /characters/lock (UUID id). */
+export function isBackendLocked(character: MockCharacter): boolean {
+  return (
+    character.status === "locked" &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(
+      character.id,
+    ) &&
+    Boolean(character.jobId) &&
+    Boolean(character.projectId)
+  );
+}
+
 export function canConfirmDirectorLock(character: MockCharacter): boolean {
   return (
     character.name.trim().length > 0 &&

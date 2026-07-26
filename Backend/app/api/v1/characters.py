@@ -8,7 +8,7 @@ from app.core.database import get_db
 from app.core.errors import AppError
 from app.core.security import get_current_user_id
 from app.dependencies import get_project_for_user
-from app.models.orm import CharacterNormalizationJobORM, CharacterORM, ProjectORM
+from app.models.orm import CharacterORM, ProjectORM
 from app.schemas.requests import CharacterCastRequest, CharacterLockRequest
 from app.services.character_persist_service import character_persist_service
 
@@ -34,14 +34,12 @@ async def lock_character(
     user_id: str = Depends(get_current_user_id),
     session: AsyncSession = Depends(get_db),
 ) -> dict:
-    job = await session.get(CharacterNormalizationJobORM, data.job_id)
-    if (
-        job is None
-        or job.owner_id != user_id
-        or job.project_id != project.id
-    ):
-        raise AppError(code="JOB_NOT_FOUND", message="Character job not found.", status_code=404)
-
+    job = await character_persist_service.ensure_job_for_lock(
+        session,
+        job_id=data.job_id,
+        project_id=project.id,
+        user_id=user_id,
+    )
     return await character_persist_service.lock_character(
         session,
         job=job,

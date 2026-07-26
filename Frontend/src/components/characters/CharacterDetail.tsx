@@ -1,11 +1,16 @@
 "use client";
 
+import { useAuth } from "@clerk/nextjs";
+import { useState } from "react";
 import { AuthedImage } from "@/components/characters/AuthedImage";
 import {
   StudioButton,
   StudioLinkButton,
 } from "@/components/studio/StudioControls";
+import { ensureCastingProjectId, lockCharacter } from "@/lib/api";
 import {
+  canConfirmDirectorLock,
+  isBackendLocked,
   localPortraitFrom,
   portraitFrom,
   type MockCharacter,
@@ -15,13 +20,67 @@ export function CharacterDetail({
   character,
   onDelete,
   onRelock,
+  onLocked,
 }: {
   character: MockCharacter;
   onDelete: () => void;
   onRelock: () => void;
+  onLocked: (locked: MockCharacter) => void;
 }) {
+  const { getToken, isSignedIn } = useAuth();
+  const [locking, setLocking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
   const portrait = portraitFrom(character);
   const localPortrait = localPortraitFrom(character);
+  const backendLocked = isBackendLocked(character);
+  const canLock =
+    canConfirmDirectorLock(character) && Boolean(character.jobId) && !backendLocked;
+
+  async function persistLock() {
+    if (!character.jobId || !character.name.trim()) return;
+    if (!isSignedIn) {
+      setError("Sign in to lock this character on the Backend.");
+      return;
+    }
+    setLocking(true);
+    setError(null);
+    try {
+      const projectId = await ensureCastingProjectId(
+        () => getToken(),
+        character.projectId,
+      );
+      const result = await lockCharacter(() => getToken(), projectId, {
+        job_id: character.jobId,
+        name: character.name.trim(),
+        role: character.role.trim() || "Unassigned",
+        notes: character.notes || undefined,
+      });
+      onLocked({
+        ...character,
+        id: result.character_id,
+        projectId: result.project_id,
+        status: "locked",
+        lockStrength: 100,
+        assets: {
+          source: result.assets.source ?? character.assets.source,
+          normalized: result.assets.normalized ?? character.assets.normalized,
+          angle_grid: result.assets.angle_grid ?? character.assets.angle_grid,
+        },
+      });
+    } catch (err) {
+      const raw = err instanceof Error ? err.message : "Lock failed";
+      if (raw.includes("JOB_NOT_FOUND") || raw.includes("Character job not found")) {
+        setError(
+          "This face has no Backend character job. Click “Re-open lock session”, upload a still, wait for completion, then Confirm character lock.",
+        );
+      } else {
+        setError(raw);
+      }
+    } finally {
+      setLocking(false);
+    }
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 py-8 md:px-10">
@@ -48,11 +107,30 @@ export function CharacterDetail({
 
         <div className="min-w-0 flex-1">
           <h1 className="font-display text-5xl text-arena-parchment md:text-6xl">
-            {character.name}
+            {character.name || "Unnamed"}
           </h1>
           <p className="mt-2 font-mono text-[11px] uppercase tracking-[0.16em] text-arena-sepia">
-            {character.role || "Unassigned role"} · {character.status}
+            {character.role || "Unassigned role"} ·{" "}
+            {backendLocked ? "backend locked" : character.status}
           </p>
+
+          {!backendLocked ? (
+            <p className="mt-4 max-w-lg text-sm leading-relaxed text-arena-sepia">
+              Video jobs need a Backend lock. Run{" "}
+              <span className="text-arena-parchment">Confirm character lock</span>{" "}
+              here (or finish the lock wizard) before{" "}
+              <span className="text-arena-parchment">Start video job</span>.
+            </p>
+          ) : (
+            <p className="mt-4 max-w-lg text-sm leading-relaxed text-arena-sepia">
+              Identity is persisted on the casting project. Safe to start a video
+              job from Production.
+            </p>
+          )}
+
+          {error ? (
+            <p className="mt-3 text-sm text-arena-sun">{error}</p>
+          ) : null}
 
           <dl className="mt-8 grid gap-4 border-t border-arena-line-dark pt-6 font-mono text-[10px] uppercase tracking-[0.14em] sm:grid-cols-2">
             <div>
@@ -74,8 +152,10 @@ export function CharacterDetail({
               </dd>
             </div>
             <div>
-              <dt className="text-arena-sepia">Scenes</dt>
-              <dd className="mt-1 text-arena-parchment">— placeholder</dd>
+              <dt className="text-arena-sepia">Job</dt>
+              <dd className="mt-1 truncate text-arena-parchment">
+                {character.jobId?.slice(0, 8) ?? "—"}
+              </dd>
             </div>
           </dl>
 
@@ -136,6 +216,20 @@ export function CharacterDetail({
           </div>
 
           <div className="mt-10 flex flex-wrap gap-3">
+            {canLock ? (
+              <StudioButton
+                type="button"
+                disabled={locking || !isSignedIn}
+                onClick={() => void persistLock()}
+              >
+                {locking ? "Locking…" : "Confirm character lock"}
+              </StudioButton>
+            ) : null}
+            {!canLock && !backendLocked ? (
+              <StudioButton type="button" onClick={onRelock}>
+                Start lock session
+              </StudioButton>
+            ) : null}
             <StudioButton type="button" variant="secondary" onClick={onRelock}>
               Re-open lock session
             </StudioButton>

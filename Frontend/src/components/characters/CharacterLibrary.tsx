@@ -11,6 +11,7 @@ import { useSessionCharacters } from "@/lib/mock/use-session-characters";
 import { useSessionProduction } from "@/lib/mock/use-session-production";
 import {
   createDraftCharacter,
+  isBackendLocked,
   lastCharacterJobId,
   localPortraitFrom,
   portraitFrom,
@@ -28,9 +29,6 @@ import {
 import { StudioButton } from "@/components/studio/StudioControls";
 
 type Mode = "empty" | "detail" | "session";
-
-/** Known completed Director jobs with assets under /public/cast-assets/{id}/ */
-const PUBLIC_CAST_JOB_FALLBACK = "06f2bf6f-e8fa-441a-b44f-9a3c0264d785";
 
 export function CharacterLibrary() {
   const router = useRouter();
@@ -80,7 +78,7 @@ export function CharacterLibrary() {
     router,
   ]);
 
-  // Attach public cast-assets (angle grid etc.) when shelf is missing them
+  // Attach public cast-assets for display only — never invent a lockable jobId
   useEffect(() => {
     if (!ready) return;
 
@@ -89,10 +87,12 @@ export function CharacterLibrary() {
       if (seededPublic.current.has(character.id)) continue;
       seededPublic.current.add(character.id);
 
-      const jobId =
-        character.jobId ||
-        lastCharacterJobId() ||
-        PUBLIC_CAST_JOB_FALLBACK;
+      // Only hydrate public files for jobs we already know; don't assign fallback job ids
+      const jobId = character.jobId || lastCharacterJobId();
+      if (!jobId) {
+        seededPublic.current.delete(character.id);
+        continue;
+      }
 
       void (async () => {
         try {
@@ -110,7 +110,7 @@ export function CharacterLibrary() {
               {
                 ...character,
                 jobId: character.jobId ?? jobId,
-                jobStatus: "completed",
+                jobStatus: character.jobStatus === "idle" ? "completed" : character.jobStatus,
               },
               publicCastAssetUrls(jobId),
             ),
@@ -203,13 +203,23 @@ export function CharacterLibrary() {
     router.replace(`/characters?id=${locked.id}`);
   }
 
+  function persistFromDetail(locked: MockCharacter) {
+    // Replace shelf entry (id may change from char-* → Backend UUID)
+    if (selected && selected.id !== locked.id) {
+      remove(selected.id);
+    }
+    upsert(locked);
+    setSelectedId(locked.id);
+    router.replace(`/characters?id=${locked.id}`);
+  }
+
   return (
     <div className="flex min-h-0 flex-1">
       <aside className={STUDIO_RAIL}>
         <div className="px-6 pb-4 pt-8 md:px-8 md:pt-10">
           <p className={`${STUDIO_RAIL_LABEL} text-arena-sun`}>Cast</p>
           <StudioButton type="button" onClick={() => startLock()} className="mt-8">
-            + Start character lock
+            + Lock new character
           </StudioButton>
         </div>
 
@@ -220,7 +230,7 @@ export function CharacterLibrary() {
             </p>
           ) : characters.length === 0 ? (
             <p className="px-4 py-6 text-sm font-light leading-relaxed text-arena-sepia">
-              No locked characters yet.
+              No cast yet. Lock a face before starting a video job.
             </p>
           ) : (
             <ul>
@@ -228,6 +238,7 @@ export function CharacterLibrary() {
                 const active = selected?.id === c.id && mode === "detail";
                 const thumb = portraitFrom(c);
                 const localThumb = localPortraitFrom(c);
+                const locked = isBackendLocked(c);
                 return (
                   <li key={c.id}>
                     <button
@@ -257,12 +268,14 @@ export function CharacterLibrary() {
                         <span
                           className={`block truncate ${STUDIO_RAIL_ITEM} text-arena-parchment`}
                         >
-                          {c.name}
+                          {c.name || "Unnamed"}
                         </span>
                         <span
-                          className={`mt-1 block truncate ${STUDIO_RAIL_META} text-arena-sepia`}
+                          className={`mt-1 block truncate ${STUDIO_RAIL_META} ${
+                            locked ? "text-heat-ok" : "text-arena-sun"
+                          }`}
                         >
-                          {c.status} · {c.lockStrength}%
+                          {locked ? "locked" : "needs lock"} · {c.lockStrength}%
                           {c.assets.angle_grid ? " · grid" : ""}
                         </span>
                       </span>
@@ -304,6 +317,7 @@ export function CharacterLibrary() {
               router.replace("/characters");
             }}
             onRelock={() => startLock({ ...selected, status: "locking" })}
+            onLocked={persistFromDetail}
           />
         ) : null}
 
@@ -316,8 +330,8 @@ export function CharacterLibrary() {
               Lock a face into the genome
             </h1>
             <p className="mt-6 max-w-md text-base font-light leading-relaxed text-arena-sepia">
-              Upload multi-angle plates or run the live booth. The Director uses
-              this DNA for cross-scene continuity, not identity verification.
+              Upload a clear front still. Confirm the Director lock here before
+              starting a video job on Production.
             </p>
             <div className="mt-10 h-px w-24 bg-arena-sun" />
             <StudioButton
@@ -325,7 +339,7 @@ export function CharacterLibrary() {
               onClick={() => startLock()}
               className="mt-8"
             >
-              Start character lock
+              Lock new character
             </StudioButton>
           </div>
         ) : null}

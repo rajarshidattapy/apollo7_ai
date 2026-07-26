@@ -32,6 +32,104 @@ def media_asset_url(project_id: UUID, asset_id: UUID) -> str:
 
 
 class CharacterPersistService:
+    async def ensure_job_for_lock(
+        self,
+        session: AsyncSession,
+        *,
+        job_id: str,
+        project_id: UUID,
+        user_id: str,
+    ) -> CharacterNormalizationJobORM:
+        """Resolve a character job for lock: local row or claim a completed upstream job."""
+        job_id = job_id.strip()
+        if not job_id:
+            raise AppError(
+                code="JOB_NOT_FOUND",
+                message="Character job not found.",
+                status_code=404,
+            )
+
+        job = await session.get(CharacterNormalizationJobORM, job_id)
+        if job is not None and job.owner_id != user_id:
+            raise AppError(
+                code="JOB_NOT_FOUND",
+                message="Character job not found.",
+                status_code=404,
+            )
+
+        if job is not None and job.project_id != project_id:
+            # Same owner locking into casting project — rebind.
+            job.project_id = project_id
+
+        if job is None:
+            try:
+                upstream = await character_service_client.get_job(job_id)
+            except AppError as exc:
+                upstream_status = None
+                if isinstance(exc.details, dict):
+                    upstream_status = exc.details.get("upstream_status")
+                if upstream_status == 401:
+                    raise AppError(
+                        code="CHARACTER_SERVICE_UNAUTHORIZED",
+                        message=(
+                            "Character App rejected the Backend token (401). "
+                            "Refresh CHARACTER_SERVICE_TOKEN in Backend/.env "
+                            "(databricks auth token orpheus-character-dev) and restart Backend."
+                        ),
+                        status_code=502,
+                        details=exc.details,
+                    ) from exc
+                raise AppError(
+                    code="JOB_NOT_FOUND",
+                    message=(
+                        "Character job not found on the Backend or Character App. "
+                        "Re-open the lock session and upload a new still."
+                    ),
+                    status_code=404,
+                    details=exc.details,
+                ) from exc
+
+            status = str(upstream.get("status") or "")
+            if status not in SUCCESS_STATUSES:
+                raise AppError(
+                    code="JOB_NOT_READY",
+                    message="Character job is not completed yet.",
+                    status_code=409,
+                    details={"status": status},
+                )
+
+            job = CharacterNormalizationJobORM(
+                job_id=job_id,
+                project_id=project_id,
+                owner_id=user_id,
+                status=status,
+                asset_ids={},
+            )
+            session.add(job)
+            await session.flush()
+            await self.ingest_if_needed(session, job=job, upstream=upstream)
+            return job
+
+        # Local row exists — refresh ingest from upstream when needed.
+        if job.ingested_at is None or not all(
+            (job.asset_ids or {}).get(n) for n in REQUIRED_ASSETS
+        ):
+            try:
+                upstream = await character_service_client.get_job(job_id)
+            except AppError as exc:
+                raise AppError(
+                    code="JOB_NOT_FOUND",
+                    message=(
+                        "Character job is missing upstream. "
+                        "Re-open the lock session and upload a new still."
+                    ),
+                    status_code=404,
+                    details=exc.details,
+                ) from exc
+            await self.ingest_if_needed(session, job=job, upstream=upstream)
+
+        return job
+
     async def ingest_if_needed(
         self,
         session: AsyncSession,

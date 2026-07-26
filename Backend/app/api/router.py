@@ -10,12 +10,14 @@ from app.api.v1 import (
     scenes,
     scripts,
     sources,
+    video_jobs,
     webhooks,
 )
 
 api_router = APIRouter()
 api_router.include_router(auth.router)
 api_router.include_router(character_jobs.router)
+api_router.include_router(video_jobs.router)
 api_router.include_router(projects.router)
 api_router.include_router(media_assets.router)
 api_router.include_router(sources.router)

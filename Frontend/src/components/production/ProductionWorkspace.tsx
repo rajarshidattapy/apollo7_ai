@@ -1,7 +1,8 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "@clerk/nextjs";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { DirectorStrip } from "@/components/dashboard/DirectorStrip";
 import { useSessionProduction } from "@/lib/mock/use-session-production";
 import {
@@ -13,12 +14,32 @@ import {
   type MockScene,
 } from "@/lib/mock/session-production";
 import {
+  isBackendLocked,
+  loadCharacters,
+} from "@/lib/mock/session-characters";
+import {
   STUDIO_RAIL,
   STUDIO_RAIL_ITEM,
   STUDIO_RAIL_LABEL,
   STUDIO_RAIL_META,
 } from "@/lib/studio-rail";
 import { StudioButton, StudioLinkButton } from "@/components/studio/StudioControls";
+import { ensureCastingProjectId, fetchCharacterAssetObjectUrl } from "@/lib/api";
+import {
+  approveVideoScene,
+  buildSceneApprovalBody,
+  createVideoJob,
+  createVideoJobFromProject,
+  pollVideoJob,
+  resumeVideoJob,
+  reviseVideoAsset,
+  retryVideoScene,
+  type VideoJob,
+} from "@/lib/video-api";
+import {
+  buildCreateBodyFromSession,
+  mergeVideoJobIntoProduction,
+} from "@/lib/video-session";
 
 const WorkflowCanvas = dynamic(
   () =>
@@ -37,27 +58,109 @@ const WorkflowCanvas = dynamic(
   },
 );
 
-function viewerCopy(scene: MockScene): string {
+function viewerCopy(scene: MockScene, live: boolean): string {
   switch (scene.status) {
     case "generating":
     case "regenerating":
-      return "Neural activity — agents rewriting this frame…";
+      return live
+        ? "Neural activity — video agents generating plates / motion…"
+        : "Neural activity — agents rewriting this frame…";
     case "queued":
-      return "Waiting in the genome queue. Script ready; plates not generated yet.";
+      return live
+        ? "Waiting in the video genome queue."
+        : "Waiting in the genome queue. Script ready; plates not generated yet.";
     case "approved":
-      return "Approved plate locked in the cut. Preview stands in for picture + sound.";
+      return live
+        ? "Approved plate locked. Live asset below."
+        : "Approved plate locked in the cut. Preview stands in for picture + sound.";
     case "review":
-      return "Preview placeholder for generated picture + sound. Decide below.";
+      return live
+        ? "Boundary plates ready — approve or revise."
+        : "Preview placeholder for generated picture + sound. Decide below.";
     default:
       return "Preview placeholder for generated picture + sound.";
   }
 }
 
+function AuthedMedia({
+  src,
+  kind,
+  className,
+  posterLabel,
+}: {
+  src: string | null | undefined;
+  kind: "image" | "video";
+  className?: string;
+  posterLabel: string;
+}) {
+  const { getToken, isSignedIn } = useAuth();
+  const [resolved, setResolved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!src) {
+      setResolved(null);
+      return;
+    }
+    if (!src.startsWith("/v1/")) {
+      setResolved(src);
+      return;
+    }
+    if (!isSignedIn) return;
+    let cancelled = false;
+    let objectUrl: string | null = null;
+    void (async () => {
+      try {
+        objectUrl = await fetchCharacterAssetObjectUrl(() => getToken(), src);
+        if (!cancelled) setResolved(objectUrl);
+      } catch {
+        if (!cancelled) setResolved(null);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [src, isSignedIn, getToken]);
+
+  if (!resolved) {
+    return (
+      <div className={`flex items-center justify-center bg-arena-ink ${className ?? ""}`}>
+        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sepia">
+          {posterLabel}
+        </p>
+      </div>
+    );
+  }
+
+  if (kind === "video") {
+    return (
+      <video
+        className={className}
+        src={resolved}
+        autoPlay
+        muted
+        loop
+        playsInline
+        controls
+      />
+    );
+  }
+
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={resolved} alt={posterLabel} className={className} />;
+}
+
 export function ProductionWorkspace() {
   const { production, ready, update, reset } = useSessionProduction();
+  const { getToken, isSignedIn } = useAuth();
   const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [liveJob, setLiveJob] = useState<VideoJob | null>(null);
+  const etagRef = useRef<string | undefined>(undefined);
+  const productionRef = useRef(production);
+  productionRef.current = production;
 
-  // Bind selection to the open project; keep user's pick while browsing scenes
   useEffect(() => {
     if (!production) {
       setSelectedSceneId(null);
@@ -69,13 +172,11 @@ export function ProductionWorkspace() {
     });
   }, [production?.id]);
 
-  // When pipeline advances focus (approve → next), follow unless user is browsing another scene
   useEffect(() => {
     if (!production) return;
     setSelectedSceneId((prev) => {
       if (!prev) return production.currentSceneId;
       const prevScene = production.scenes.find((s) => s.id === prev);
-      // Stay on a scene the user is inspecting if it's not the live focus and still exists
       if (
         prev !== production.currentSceneId &&
         prevScene &&
@@ -102,6 +203,196 @@ export function ProductionWorkspace() {
     if (!production || !scene) return null;
     return briefingForScene(production, scene);
   }, [production, scene]);
+
+  const applyJob = useCallback(
+    (job: VideoJob) => {
+      const current = productionRef.current;
+      if (!current) return;
+      setLiveJob(job);
+      update(mergeVideoJobIntoProduction(current, job));
+    },
+    [update],
+  );
+
+  // Poll attached video job
+  useEffect(() => {
+    if (!production?.videoJobId || !isSignedIn) return;
+    const jobId = production.videoJobId;
+    let cancelled = false;
+    let timer: number | undefined;
+
+    const tick = async () => {
+      try {
+        const result = await pollVideoJob(() => getToken(), jobId, etagRef.current);
+        if (cancelled) return;
+        if (result.etag) etagRef.current = result.etag;
+        if (result.changed && result.job) {
+          applyJob(result.job);
+        }
+        timer = window.setTimeout(tick, result.retryAfterMs || 3000);
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Video poll failed");
+          timer = window.setTimeout(tick, 5000);
+        }
+      }
+    };
+
+    void tick();
+    return () => {
+      cancelled = true;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [production?.videoJobId, isSignedIn, getToken, applyJob]);
+
+  const startVideoJob = async () => {
+    if (!production || !isSignedIn) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const cast = loadCharacters().filter((c) => isBackendLocked(c));
+      if (cast.length === 0) {
+        setError(
+          "Lock at least one character on /characters (Confirm character lock) before starting a video job.",
+        );
+        return;
+      }
+
+      const backendProjectId = await ensureCastingProjectId(
+        () => getToken(),
+        cast[0].projectId ?? production.backendProjectId,
+      );
+
+      // Prefer Backend assembler (screenplay + cast); fall back to session body.
+      let accepted;
+      try {
+        accepted = await createVideoJobFromProject(
+          () => getToken(),
+          backendProjectId,
+        );
+      } catch {
+        const body = buildCreateBodyFromSession({
+          backendProjectId,
+          production,
+          characters: cast,
+        });
+        accepted = await createVideoJob(() => getToken(), body);
+      }
+
+      etagRef.current = undefined;
+      update({
+        ...production,
+        videoJobId: accepted.job_id,
+        backendProjectId,
+        stage: "generation",
+        director: {
+          ...production.director,
+          currentTask: "Video job accepted — polling neural pipeline",
+          stream: [
+            `Video job ${accepted.job_id.slice(0, 8)} accepted`,
+            ...production.director.stream,
+          ],
+        },
+        tick: production.tick + 1,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to start video job");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onApprove = async () => {
+    if (!production || !scene) return;
+    if (!production.videoJobId || !scene.videoSceneId || !liveJob) {
+      update(approveScene(production, scene.id));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const body = buildSceneApprovalBody(liveJob, scene.videoSceneId);
+      await approveVideoScene(() => getToken(), {
+        jobId: production.videoJobId,
+        sceneId: scene.videoSceneId,
+        sceneVersion: body.sceneVersion,
+        assets: body.assets,
+        audioVersion: body.audioVersion,
+      });
+      const polled = await pollVideoJob(
+        () => getToken(),
+        production.videoJobId,
+      );
+      if (polled.job) applyJob(polled.job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Approve failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onRegen = async () => {
+    if (!production || !scene) return;
+    if (!production.videoJobId || !scene.videoSceneId || !liveJob) {
+      update(regenerateScene(production, scene.id, "visual"));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const upstream = liveJob.scenes.find(
+        (s) => s.scene_id === scene.videoSceneId,
+      );
+      if (upstream?.status === "needs_attention") {
+        await retryVideoScene(
+          () => getToken(),
+          production.videoJobId,
+          scene.videoSceneId,
+          "Keep identity locked and hold the final composition.",
+        );
+      } else {
+        const assetId = upstream?.asset_ids[0];
+        if (!assetId) throw new Error("No revisable asset on this scene yet.");
+        const asset = liveJob.assets[assetId];
+        await reviseVideoAsset(() => getToken(), {
+          jobId: production.videoJobId,
+          sceneId: scene.videoSceneId,
+          assetId,
+          instruction:
+            "Refine lighting and keep wardrobe, identity, and blocking intact.",
+          expectedSceneVersion: upstream?.scene_version ?? 1,
+          expectedAssetVersion: asset?.current_version ?? 1,
+        });
+      }
+      const polled = await pollVideoJob(
+        () => getToken(),
+        production.videoJobId,
+      );
+      if (polled.job) applyJob(polled.job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Regenerate failed");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const onResume = async () => {
+    if (!production?.videoJobId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await resumeVideoJob(() => getToken(), production.videoJobId);
+      const polled = await pollVideoJob(
+        () => getToken(),
+        production.videoJobId,
+      );
+      if (polled.job) applyJob(polled.job);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Resume failed");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   if (!ready) {
     return (
@@ -133,6 +424,7 @@ export function ProductionWorkspace() {
     );
   }
 
+  const live = Boolean(production.videoJobId);
   const canApprove = scene.status === "review";
   const canRegen =
     scene.status === "review" || scene.status === "regenerating";
@@ -140,6 +432,11 @@ export function ProductionWorkspace() {
     production.stage === "export" ||
     production.stage === "complete" ||
     production.scenes.every((s) => s.status === "approved");
+  const blocked = liveJob?.status === "blocked_characters";
+  const previewIsVideo =
+    Boolean(scene.previewUrl?.includes("scene_video")) ||
+    Boolean(scene.previewUrl?.includes("project_video")) ||
+    scene.status === "approved";
 
   const selectScene = (id: string) => {
     setSelectedSceneId(id);
@@ -165,6 +462,7 @@ export function ProductionWorkspace() {
             </p>
             <p className={`mt-1 ${STUDIO_RAIL_META} text-arena-sepia`}>
               {genomeLabel(production.stage)}
+              {live ? ` · job ${production.videoJobId?.slice(0, 8)}` : ""}
             </p>
           </div>
           <ul className="flex flex-1 overflow-x-auto px-2 pb-6 md:px-3 lg:block lg:overflow-y-auto">
@@ -212,39 +510,37 @@ export function ProductionWorkspace() {
         <section className="flex min-w-0 flex-1 flex-col" key={scene.id}>
           <div className="relative flex min-h-[240px] flex-1 items-center justify-center bg-arena-ink">
             <div className="absolute inset-4 overflow-hidden border border-arena-line-dark cutout md:inset-6">
-              {scene.status === "queued" ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                  <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-arena-sun">
-                    Scene viewer · {scene.status}
-                  </p>
-                  <p className="font-display text-3xl text-arena-parchment md:text-4xl">
-                    {scene.title}
-                  </p>
-                  <p className="max-w-md text-sm text-arena-sepia">
-                    {viewerCopy(scene)}
-                  </p>
-                </div>
-              ) : (
+              {scene.previewUrl ? (
                 <>
-                  <video
-                    key={scene.id}
+                  <AuthedMedia
+                    src={scene.previewUrl}
+                    kind={previewIsVideo ? "video" : "image"}
                     className="h-full w-full object-cover"
-                    src="/demo/orpheus-demo.mp4"
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    controls
+                    posterLabel={scene.title}
                   />
                   <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent px-5 py-4">
                     <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sun">
-                      Scene viewer · {scene.status} · demo stock
+                      Scene viewer · {scene.status}
+                      {live ? " · live job" : ""}
                     </p>
                     <p className="font-display text-2xl text-arena-parchment">
                       {scene.title}
                     </p>
                   </div>
                 </>
+              ) : (
+                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
+                  <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-arena-sun">
+                    Scene viewer · {scene.status}
+                    {live ? " · live job" : " · awaiting plates"}
+                  </p>
+                  <p className="font-display text-3xl text-arena-parchment md:text-4xl">
+                    {scene.title}
+                  </p>
+                  <p className="max-w-md text-sm text-arena-sepia">
+                    {viewerCopy(scene, live)}
+                  </p>
+                </div>
               )}
             </div>
           </div>
@@ -269,6 +565,16 @@ export function ProductionWorkspace() {
               <p className="mt-3 text-sm leading-relaxed text-arena-sepia">
                 {briefing.reasoning}
               </p>
+              {error ? (
+                <div className="mt-3 space-y-2">
+                  <p className="text-sm text-arena-sun">{error}</p>
+                  {error.toLowerCase().includes("character") ? (
+                    <StudioLinkButton href="/characters" variant="secondary">
+                      Open characters
+                    </StudioLinkButton>
+                  ) : null}
+                </div>
+              ) : null}
               <dl className="mt-5 space-y-2 border-t border-arena-line-dark pt-4 font-mono text-[10px] uppercase tracking-[0.14em]">
                 <div className="flex justify-between gap-4">
                   <dt className="text-arena-sepia">Confidence</dt>
@@ -291,27 +597,43 @@ export function ProductionWorkspace() {
               </dl>
 
               <div className="mt-6 flex flex-wrap gap-2">
+                {!live ? (
+                  <StudioButton
+                    type="button"
+                    disabled={busy || !isSignedIn}
+                    onClick={() => void startVideoJob()}
+                  >
+                    {busy ? "Starting…" : "Start video job"}
+                  </StudioButton>
+                ) : null}
+                {blocked ? (
+                  <StudioButton
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void onResume()}
+                  >
+                    Resume cast check
+                  </StudioButton>
+                ) : null}
                 <StudioButton
                   type="button"
-                  disabled={!canApprove}
-                  onClick={() => update(approveScene(production, scene.id))}
+                  disabled={!canApprove || busy}
+                  onClick={() => void onApprove()}
                 >
                   Approve scene
                 </StudioButton>
                 <StudioButton
                   type="button"
                   variant="secondary"
-                  disabled={!canRegen || scene.status === "regenerating"}
-                  onClick={() =>
-                    update(regenerateScene(production, scene.id, "visual"))
-                  }
+                  disabled={!canRegen || scene.status === "regenerating" || busy}
+                  onClick={() => void onRegen()}
                 >
                   Regenerate visual
                 </StudioButton>
                 <StudioButton
                   type="button"
                   variant="secondary"
-                  disabled={!canExport}
+                  disabled={!canExport || busy}
                   onClick={() => update(queueExport(production, "Movie"))}
                 >
                   Export movie

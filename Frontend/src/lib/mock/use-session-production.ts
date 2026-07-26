@@ -65,6 +65,9 @@ export function useSessionProduction() {
 
   useEffect(() => {
     if (!production) return;
+    // Real video job owns timing — skip mock advance timers.
+    if (production.videoJobId) return;
+
     if (production.tick < 3) {
       const t = window.setTimeout(() => {
         update(advanceProduction(production));

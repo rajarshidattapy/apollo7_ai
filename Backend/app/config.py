@@ -68,6 +68,13 @@ class Settings(BaseSettings):
     character_service_token: str | None = None
     character_service_timeout_seconds: float = 60.0
 
+    # Scene / Video Generation Databricks App (or local video service)
+    video_service_base_url: str = (
+        "https://orpheus-video-dev-7474659656753739.aws.databricksapps.com"
+    )
+    video_service_token: str | None = None
+    video_service_timeout_seconds: float = 120.0
+
     director_min_score: float = 7.5
     max_scene_revisions: int = 2
     agent_timeout_seconds: int = 120
@@ -92,6 +99,7 @@ class Settings(BaseSettings):
         "clerk_secret_key",
         "clerk_jwt_key",
         "character_service_token",
+        "video_service_token",
         "media_service_token",
         mode="before",
     )

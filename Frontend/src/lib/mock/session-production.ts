@@ -25,6 +25,10 @@ export interface MockScene {
   status: SceneStatus;
   score: number;
   duration: string;
+  /** Upstream video App scene_id when a real job is attached */
+  videoSceneId?: string | null;
+  /** Backend-relative asset path or object URL for the viewer */
+  previewUrl?: string | null;
 }
 
 export interface MockAgent {
@@ -61,6 +65,10 @@ export interface MockProduction {
   };
   exports: MockExport[];
   tick: number;
+  /** Attached Backend/Databricks video job */
+  videoJobId?: string | null;
+  /** Backend project UUID used for cast + video */
+  backendProjectId?: string | null;
 }
 
 const STORAGE_KEY = "orpheus.mockProduction";
