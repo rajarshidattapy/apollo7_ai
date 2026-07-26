@@ -3,6 +3,7 @@ import json
 
 import httpx
 import pytest
+
 from app.config import Settings
 from app.integrations.media_service.cinematic_asset_service import (
     CinematicAssetServiceClient,
@@ -40,7 +41,9 @@ async def test_asset_client_generates_image_and_completes_character_reference() 
                 json={"job_id": "character-job-1", "status": "queued"},
             )
         if request.url.path.endswith("/assets/angle_grid"):
-            return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+            return httpx.Response(
+                200, content=png, headers={"content-type": "image/png"}
+            )
         return httpx.Response(
             200,
             json={
@@ -54,6 +57,7 @@ async def test_asset_client_generates_image_and_completes_character_reference() 
 
     runtime = Settings(
         database_url="postgresql+asyncpg://unused",
+        cinematic_media_mode="services",
         media_service_base_url="https://media.example",
         media_service_token="media-token",
         cinematic_worker_proxy_token="worker-token",
@@ -126,6 +130,7 @@ async def test_audio_client_renders_and_only_downloads_scoped_assets() -> None:
     client = CinematicAudioServiceClient(
         Settings(
             database_url="postgresql+asyncpg://unused",
+            cinematic_media_mode="services",
             audio_service_base_url="https://audio.example",
             audio_service_token="audio-token",
         ),
@@ -147,3 +152,56 @@ async def test_audio_client_renders_and_only_downloads_scoped_assets() -> None:
         await client.asset("https://attacker.example/secret")
     with pytest.raises(ValueError, match="traversal"):
         await client.asset("/out/../secret")
+
+
+@pytest.mark.asyncio
+async def test_openai_only_image_and_speech_clients_call_openai_directly() -> None:
+    png = b"\x89PNG\r\n\x1a\nopenai"
+    wav = b"RIFFopenai"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer test-openai-key"
+        if request.url.path == "/v1/images/generations":
+            body = json.loads(request.content)
+            assert body["model"] == "gpt-image-2"
+            return httpx.Response(
+                200,
+                json={
+                    "data": [{"b64_json": base64.b64encode(png).decode()}],
+                    "usage": {"total_tokens": 42},
+                },
+                headers={"x-request-id": "image-request"},
+            )
+        assert request.url.path == "/v1/audio/speech"
+        body = json.loads(request.content)
+        assert body["model"] == "gpt-4o-mini-tts"
+        assert body["response_format"] == "wav"
+        return httpx.Response(
+            200,
+            content=wav,
+            headers={
+                "content-type": "audio/wav",
+                "x-request-id": "speech-request",
+            },
+        )
+
+    runtime = Settings(
+        database_url="postgresql+asyncpg://unused",
+        cinematic_media_mode="openai",
+        openai_api_key="test-openai-key",
+    )
+    transport = httpx.MockTransport(handler)
+    image_client = CinematicAssetServiceClient(
+        runtime,
+        media_transport=transport,
+    )
+    audio_client = CinematicAudioServiceClient(runtime, transport=transport)
+
+    image = await image_client.generate_image(prompt="A cinematic lighthouse.")
+    speech = await audio_client.render(script="The light returned.")
+
+    assert image.content == png
+    assert image.request_id == "image-request"
+    assert speech.content == wav
+    assert speech.job_id == "speech-request"
+    assert speech.has_music is False

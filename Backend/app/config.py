@@ -57,6 +57,11 @@ class Settings(BaseSettings):
     openai_reasoning_model: str = "gpt-5.5"
     openai_screenplay_model: str = "gpt-4o"
     openai_transcription_model: str = "whisper-1"
+    openai_image_model: str = "gpt-image-2"
+    openai_video_model: str = "sora-2-pro"
+    openai_tts_model: str = "gpt-4o-mini-tts"
+    openai_tts_voice: str = "marin"
+    openai_api_base_url: str = "https://api.openai.com/v1"
 
     object_storage_endpoint: str | None = None
     object_storage_bucket: str = "orpheus-assets"
@@ -67,14 +72,12 @@ class Settings(BaseSettings):
     media_service_base_url: str = "http://localhost:8001"
     media_service_token: str | None = None
     media_webhook_secret: str = "dev-webhook-secret"
-    character_service_base_url: str = "http://localhost:8002"
-    character_service_token: str | None = None
     audio_service_base_url: str = "http://localhost:8003"
     audio_service_token: str | None = None
     seedance_service_base_url: str | None = None
     seedance_service_token: str | None = None
-    cinematic_media_mode: str = "local"
-    cinematic_video_provider: str = "veo_3_1"
+    cinematic_media_mode: str = "openai"
+    cinematic_video_provider: str = "sora_2_pro"
     cinematic_worker_proxy_token: str | None = None
     cinematic_orchestrator_poll_seconds: float = 3.0
     cinematic_orchestrator_max_seconds: int = 1800
@@ -117,6 +120,7 @@ class Settings(BaseSettings):
         "character_service_token",
         "video_service_token",
         "media_service_token",
+        "openai_api_key",
         mode="before",
     )
     @classmethod
@@ -138,7 +142,9 @@ class Settings(BaseSettings):
 
     @property
     def clerk_authorized_party_list(self) -> list[str]:
-        return [p.strip() for p in self.clerk_authorized_parties.split(",") if p.strip()]
+        return [
+            p.strip() for p in self.clerk_authorized_parties.split(",") if p.strip()
+        ]
 
     @property
     def clerk_audience_list(self) -> list[str] | None:

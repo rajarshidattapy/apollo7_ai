@@ -12,6 +12,8 @@ class Settings(BaseSettings):
 
     # LLM provider keys (optional for scaffold)
     openai_api_key: str | None = None
+    openai_model: str = "gpt-4o"
+    openai_api_base_url: str = "https://api.openai.com/v1"
     anthropic_api_key: str | None = None
     gemini_api_key: str | None = None
     gemini_planner_model: str = "gemini-3.5-flash"

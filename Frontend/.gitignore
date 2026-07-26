@@ -10,6 +10,10 @@
 
 # testing
 /coverage
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
 
 # next.js
 /.next/
@@ -31,6 +35,9 @@ yarn-error.log*
 # env files
 .env*.local
 .env
+
+# Clerk keyless / local auth cache (may contain secrets — do not commit)
+.clerk/
 
 # typescript
 *.tsbuildinfo
