@@ -3,11 +3,14 @@
 import { useAuth } from "@clerk/nextjs";
 import { useEffect, useRef, useState } from "react";
 import { AuthedImage } from "@/components/characters/AuthedImage";
+import { DirectorNotice } from "@/components/characters/DirectorNotice";
 import { LiveBooth } from "@/components/characters/LiveBooth";
 import {
   createCharacterJob,
   ensureCastingProjectId,
+  formatApiError,
   getCharacterJob,
+  preferredBackendProjectId,
 } from "@/lib/api";
 import {
   compressImageToDataUrl,
@@ -72,15 +75,24 @@ export function SourceCaptureStep({
     draft.jobStatus === "completed" ||
     draft.jobStatus === "completed_with_warnings";
 
+  // Keep latest draft for poll writes without resetting the interval on every render.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
   useEffect(() => {
     if (!draft.jobId || !jobActive || !isSignedIn) return;
 
+    const jobId = draft.jobId;
     let cancelled = false;
     const poll = async () => {
       try {
-        const status = await getCharacterJob(() => getToken(), draft.jobId!);
+        // Each GET also triggers Backend ingest into media_assets once completed.
+        const status = await getCharacterJob(() => getToken(), jobId);
         if (cancelled) return;
         setStage(status.stage || "");
+        const current = draftRef.current;
 
         if (
           status.status === "completed" ||
@@ -98,12 +110,29 @@ export function SourceCaptureStep({
               assets[key] = link.files_api_url;
             }
           }
-          rememberCharacterJobId(draft.jobId!);
-          onChange(
+          // Wait until Backend rewrote durable /v1 media URLs (ingest finished).
+          const ingested =
+            status.ingested === true ||
+            Boolean(assets.normalized?.startsWith("/v1/"));
+          if (!ingested && (!assets.normalized || !assets.angle_grid)) {
+            onChangeRef.current(
+              withCharacterJob(
+                {
+                  ...current,
+                  projectId: status.project_id ?? current.projectId,
+                },
+                jobId,
+                "running",
+              ),
+            );
+            return;
+          }
+          rememberCharacterJobId(jobId);
+          onChangeRef.current(
             withCharacterJobResult(
               {
-                ...draft,
-                projectId: status.project_id ?? draft.projectId,
+                ...current,
+                projectId: status.project_id ?? current.projectId,
               },
               status.status,
               assets,
@@ -117,10 +146,10 @@ export function SourceCaptureStep({
           status.status === "cancelled" ||
           status.status === "deleted"
         ) {
-          onChange(
+          onChangeRef.current(
             withCharacterJob(
-              draft,
-              draft.jobId!,
+              current,
+              jobId,
               status.status === "failed" ? "failed" : "cancelled",
             ),
           );
@@ -131,10 +160,17 @@ export function SourceCaptureStep({
           return;
         }
 
-        onChange(withCharacterJob(draft, draft.jobId!, status.status));
+        if (status.status !== current.jobStatus) {
+          onChangeRef.current(withCharacterJob(current, jobId, status.status));
+        }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Polling failed");
+          setError(
+            formatApiError(
+              err instanceof Error ? err.message : "",
+              "Polling failed",
+            ),
+          );
         }
       }
     };
@@ -158,7 +194,7 @@ export function SourceCaptureStep({
     try {
       const projectId = await ensureCastingProjectId(
         () => getToken(),
-        draft.projectId,
+        preferredBackendProjectId(draft.projectId),
       );
       const withProject = { ...draft, projectId };
       const preview = await compressImageToDataUrl(file);
@@ -177,7 +213,12 @@ export function SourceCaptureStep({
         ),
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Upload failed");
+      setError(
+        formatApiError(
+          err instanceof Error ? err.message : "",
+          "Upload failed",
+        ),
+      );
     } finally {
       setBusy(false);
     }
@@ -236,7 +277,7 @@ export function SourceCaptureStep({
 
         {mode === "upload" ? (
           <div
-            className="flex min-h-[280px] cursor-pointer flex-col items-center justify-center border border-dashed border-arena-line-dark bg-arena-ink/40 px-6 py-10 transition hover:border-arena-sun/50"
+            className="flex min-h-[320px] cursor-pointer flex-col items-center justify-center border border-dashed border-arena-line-dark bg-arena-ink/40 px-6 py-12 transition hover:border-arena-sun/50"
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -244,7 +285,7 @@ export function SourceCaptureStep({
             }}
             onClick={() => inputRef.current?.click()}
           >
-            <p className="font-mono text-[11px] uppercase tracking-[0.16em] text-arena-sepia">
+            <p className="max-w-sm text-center font-mono text-[12px] uppercase leading-relaxed tracking-[0.16em] text-arena-sepia">
               {busy ? "Handing still to Director…" : "Drop image or click to browse"}
             </p>
             <input
@@ -263,20 +304,17 @@ export function SourceCaptureStep({
           />
         )}
 
-        <div className="mt-5 border border-arena-line-dark bg-arena-charcoal/60 px-4 py-3">
-          <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sepia">
-            Director
-          </p>
-          <p className="mt-1 text-sm text-arena-parchment">
-            {directorLine(draft.jobStatus, stage)}
-          </p>
-          {jobActive ? (
-            <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-arena-sun">
-              Job {draft.jobId?.slice(0, 8)}… · {draft.jobStatus}
-            </p>
-          ) : null}
+        <div className="mt-5 space-y-3">
+          <DirectorNotice
+            body={directorLine(draft.jobStatus, stage)}
+            meta={
+              jobActive
+                ? `Job ${draft.jobId?.slice(0, 8)}… · ${draft.jobStatus}`
+                : null
+            }
+          />
           {error ? (
-            <p className="mt-2 text-sm text-arena-sun">{error}</p>
+            <DirectorNotice title="Director · interrupt" body={error} tone="alert" />
           ) : null}
         </div>
 
@@ -290,11 +328,11 @@ export function SourceCaptureStep({
         </div>
       </div>
 
-      <aside className="w-full shrink-0 lg:w-[18rem]">
+      <aside className="w-full shrink-0 lg:w-[20rem]">
         <p className="mb-2 font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia">
           Preview
         </p>
-        <div className="aspect-[3/4] overflow-hidden border border-arena-line-dark bg-arena-ink">
+        <div className="aspect-[3/4] min-h-[22rem] overflow-hidden border border-arena-line-dark bg-arena-ink">
           {draft.assets.normalized ? (
             <AuthedImage
               src={draft.assets.normalized}

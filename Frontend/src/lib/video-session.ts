@@ -4,6 +4,7 @@
  */
 
 import type { MockCharacter } from "@/lib/mock/session-characters";
+import { isBackendLocked } from "@/lib/mock/session-characters";
 import type { MockProduction, MockScene } from "@/lib/mock/session-production";
 import {
   mapVideoSceneStatus,
@@ -27,6 +28,116 @@ function partitionDuration(seconds: number): number {
     }
   }
   return best;
+}
+
+/** Prefer cached video-gen-prompt package + locked cast job IDs. */
+export function buildCreateBodyFromVideoPackage(args: {
+  backendProjectId: string;
+  package: Record<string, unknown>;
+  characters: MockCharacter[];
+}): CreateVideoJobRequest {
+  const locked = args.characters.filter(
+    (c) => isBackendLocked(c) || (c.status === "locked" && c.jobId),
+  );
+  if (locked.length === 0) {
+    throw new Error(
+      "Lock at least one completed character before starting a video job.",
+    );
+  }
+
+  const bindings = locked.map((c, index) => ({
+    character_id: `char_${index + 1}`,
+    name: c.name,
+    character_job_id: c.jobId as string,
+  }));
+
+  const pkg = args.package;
+  const rawScenes = Array.isArray(pkg.scene_prompts)
+    ? (pkg.scene_prompts as Array<Record<string, unknown>>)
+    : [];
+  if (rawScenes.length === 0) {
+    throw new Error("Video gen prompt has no scene_prompts.");
+  }
+
+  const fps =
+    typeof pkg.fps === "number" && pkg.fps > 0 ? pkg.fps : FPS;
+
+  let cursor = 0;
+  let frameCursor = 0;
+  const scene_prompts = rawScenes.map((scene, index) => {
+    const rawDur = Number(scene.duration_seconds) || DEFAULT_DURATION;
+    const duration = partitionDuration(rawDur);
+    const end = cursor + duration;
+    const endFrame = frameCursor + duration * fps;
+    const presentRaw = Array.isArray(scene.characters_present)
+      ? (scene.characters_present as string[])
+      : bindings.map((b) => b.name);
+    const known = new Set(bindings.map((b) => b.name));
+    const present = presentRaw.filter((n) => known.has(n));
+    const next = {
+      ...scene,
+      scene_id: String(scene.scene_id || `scene_${index + 1}`),
+      sequence_number: index + 1,
+      duration_seconds: duration,
+      start_seconds: cursor,
+      end_seconds: end,
+      start_frame: frameCursor,
+      end_frame: endFrame,
+      characters_present: present.length ? present : bindings.map((b) => b.name),
+    };
+    cursor = end;
+    frameCursor = endFrame;
+    return next;
+  });
+
+  const character_prompts =
+    Array.isArray(pkg.character_prompts) &&
+    (pkg.character_prompts as unknown[]).length > 0
+      ? (pkg.character_prompts as Array<Record<string, unknown>>).map(
+          (c, index) => ({
+            character_id:
+              String(c.character_id || bindings[index]?.character_id || `char_${index + 1}`),
+            name: String(c.name || bindings[index]?.name || `Character ${index + 1}`),
+          }),
+        )
+      : bindings.map((b) => ({
+          character_id: b.character_id,
+          name: b.name,
+        }));
+
+  // Align binding ids to character_prompts names when possible
+  const bindingsAligned = character_prompts.map((cp, index) => {
+    const byName = bindings.find(
+      (b) => b.name.toLowerCase() === String(cp.name).toLowerCase(),
+    );
+    return {
+      character_id: String(cp.character_id),
+      name: String(cp.name),
+      character_job_id:
+        byName?.character_job_id ||
+        bindings[index]?.character_job_id ||
+        bindings[0].character_job_id,
+    };
+  });
+
+  return {
+    project: {
+      project_id: args.backendProjectId,
+      title: String(pkg.title || "Untitled"),
+      fps,
+      total_duration_seconds: cursor,
+      total_frames: frameCursor,
+      character_prompts,
+      screenplay: (pkg.screenplay as Record<string, unknown>) || {
+        version: 1,
+        title: String(pkg.title || "Untitled"),
+        scenes: [],
+      },
+      scene_prompts,
+    },
+    character_bindings: bindingsAligned,
+    output: { aspect_ratio: "16:9", resolution: "1080p" },
+  };
 }
 
 export function buildCreateBodyFromSession(args: {

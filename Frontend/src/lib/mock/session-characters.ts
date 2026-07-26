@@ -152,10 +152,38 @@ export function localPortraitFrom(character: MockCharacter): string | null {
   return null;
 }
 
+/**
+ * Prefer browser-safe asset URLs.
+ * Raw Databricks Files API https links cannot be used in <img> without a token.
+ */
+export function displayAssetUrl(
+  character: MockCharacter,
+  role: keyof CharacterJobAssets,
+): string | null {
+  const raw = character.assets[role];
+  if (raw) {
+    if (
+      raw.startsWith("/v1/") ||
+      raw.startsWith("/cast-assets/") ||
+      raw.startsWith("data:") ||
+      raw.startsWith("blob:")
+    ) {
+      return raw;
+    }
+  }
+  if (character.jobId) {
+    return `/v1/character-jobs/${character.jobId}/assets/${role}`;
+  }
+  if (raw?.startsWith("http") && raw.includes("databricks")) {
+    return null;
+  }
+  return raw ?? null;
+}
+
 export function portraitFrom(character: MockCharacter): string | null {
   return (
-    character.assets.normalized ??
-    character.assets.source ??
+    displayAssetUrl(character, "normalized") ??
+    displayAssetUrl(character, "source") ??
     localPortraitFrom(character) ??
     character.sourcePreviewUrl ??
     character.plates.find((p) => p.angle === "front" && p.dataUrl)?.dataUrl ??

@@ -63,10 +63,17 @@ export function useSessionProduction() {
     return p;
   }, []);
 
+  const adoptProduction = useCallback((p: MockProduction) => {
+    saveProduction(p);
+    setProduction(p);
+    setProjects(loadShelf().projects);
+    return p;
+  }, []);
+
   useEffect(() => {
     if (!production) return;
-    // Real video job owns timing — skip mock advance timers.
-    if (production.videoJobId) return;
+    // Real Backend screenplay / video job owns timing — skip early mock ticks.
+    if (production.videoJobId || production.backendProjectId) return;
 
     if (production.tick < 3) {
       const t = window.setTimeout(() => {
@@ -113,5 +120,6 @@ export function useSessionProduction() {
     refresh,
     selectProject,
     startStory,
+    adoptProduction,
   };
 }

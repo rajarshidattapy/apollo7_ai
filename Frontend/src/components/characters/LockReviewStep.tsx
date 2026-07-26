@@ -1,9 +1,11 @@
 "use client";
 
 import { AuthedImage } from "@/components/characters/AuthedImage";
+import { DirectorNotice } from "@/components/characters/DirectorNotice";
 import { StudioButton } from "@/components/studio/StudioControls";
 import {
   canConfirmDirectorLock,
+  displayAssetUrl,
   type MockCharacter,
 } from "@/lib/mock/session-characters";
 
@@ -21,9 +23,10 @@ export function LockReviewStep({
   error?: string | null;
 }) {
   const canLock = canConfirmDirectorLock(draft) && !confirming;
-  const normalized = draft.assets.normalized;
-  const grid = draft.assets.angle_grid;
-  const source = draft.assets.source ?? draft.sourcePreviewUrl;
+  const normalized = displayAssetUrl(draft, "normalized");
+  const grid = displayAssetUrl(draft, "angle_grid");
+  const source =
+    displayAssetUrl(draft, "source") ?? draft.sourcePreviewUrl;
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
@@ -125,7 +128,9 @@ export function LockReviewStep({
         </figure>
       ) : null}
 
-      {error ? <p className="text-sm text-arena-sun">{error}</p> : null}
+      {error ? (
+        <DirectorNotice title="Director · interrupt" body={error} tone="alert" />
+      ) : null}
 
       <div className="flex flex-wrap gap-3">
         <StudioButton

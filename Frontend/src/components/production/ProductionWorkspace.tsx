@@ -38,6 +38,7 @@ import {
 } from "@/lib/video-api";
 import {
   buildCreateBodyFromSession,
+  buildCreateBodyFromVideoPackage,
   mergeVideoJobIntoProduction,
 } from "@/lib/video-session";
 
@@ -258,25 +259,36 @@ export function ProductionWorkspace() {
         return;
       }
 
-      const backendProjectId = await ensureCastingProjectId(
-        () => getToken(),
-        cast[0].projectId ?? production.backendProjectId,
-      );
-
-      // Prefer Backend assembler (screenplay + cast); fall back to session body.
-      let accepted;
-      try {
-        accepted = await createVideoJobFromProject(
+      // Prefer the Backend project that owns the screenplay / video-gen-prompt
+      const backendProjectId =
+        production.backendProjectId ||
+        (await ensureCastingProjectId(
           () => getToken(),
+          cast[0].projectId,
+        ));
+
+      let accepted;
+      if (production.videoGenPrompt) {
+        const body = buildCreateBodyFromVideoPackage({
           backendProjectId,
-        );
-      } catch {
-        const body = buildCreateBodyFromSession({
-          backendProjectId,
-          production,
+          package: production.videoGenPrompt,
           characters: cast,
         });
         accepted = await createVideoJob(() => getToken(), body);
+      } else {
+        try {
+          accepted = await createVideoJobFromProject(
+            () => getToken(),
+            backendProjectId,
+          );
+        } catch {
+          const body = buildCreateBodyFromSession({
+            backendProjectId,
+            production,
+            characters: cast,
+          });
+          accepted = await createVideoJob(() => getToken(), body);
+        }
       }
 
       etagRef.current = undefined;

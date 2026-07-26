@@ -69,6 +69,8 @@ export interface MockProduction {
   videoJobId?: string | null;
   /** Backend project UUID used for cast + video */
   backendProjectId?: string | null;
+  /** Cached POST /video-gen-prompt package for create-job */
+  videoGenPrompt?: Record<string, unknown> | null;
 }
 
 const STORAGE_KEY = "orpheus.mockProduction";

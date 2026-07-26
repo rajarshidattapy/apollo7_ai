@@ -122,49 +122,101 @@ export function CharacterLibrary() {
     }
   }, [ready, characters, upsert]);
 
-  // Prefer Backend/Databricks durable URLs when a real job is known
+  // Pull Backend status + trigger ingest until durable /v1 media URLs exist.
+  // Do not mark a job "hydrated" while still running — that used to skip DB ingest.
   useEffect(() => {
     if (!ready || !isSignedIn) return;
 
-    for (const character of characters) {
-      if (!character.jobId) continue;
-      if (character.assets.angle_grid?.startsWith("/v1/")) continue;
-      if (hydratedJobs.current.has(character.jobId)) continue;
-      hydratedJobs.current.add(character.jobId);
+    let cancelled = false;
+    const inFlight = new Set<string>();
 
-      void (async () => {
-        try {
-          const status = await getCharacterJob(
-            () => getToken(),
-            character.jobId!,
-          );
-          if (!status.assets) return;
-          const assets = {
-            source: status.assets.source?.files_api_url ?? null,
-            normalized: status.assets.normalized?.files_api_url ?? null,
-            angle_grid: status.assets.angle_grid?.files_api_url ?? null,
-          };
-          if (!assets.normalized && !assets.angle_grid) return;
-          rememberCharacterJobId(character.jobId!);
+    const syncJob = async (character: MockCharacter) => {
+      const jobId = character.jobId;
+      if (!jobId || inFlight.has(jobId)) return;
+      // Durable Backend media or job-proxy paths are display-ready.
+      const grid = character.assets.angle_grid;
+      const durable =
+        Boolean(grid?.startsWith("/v1/")) ||
+        Boolean(grid?.startsWith("/cast-assets/"));
+      if (durable && character.jobStatus === "completed") {
+        hydratedJobs.current.add(jobId);
+        return;
+      }
+      if (hydratedJobs.current.has(jobId)) return;
+
+      inFlight.add(jobId);
+      try {
+        const status = await getCharacterJob(() => getToken(), jobId);
+        if (cancelled) return;
+
+        const assets = {
+          source: status.assets?.source?.files_api_url ?? null,
+          normalized: status.assets?.normalized?.files_api_url ?? null,
+          angle_grid: status.assets?.angle_grid?.files_api_url ?? null,
+        };
+        const done =
+          status.status === "completed" ||
+          status.status === "completed_with_warnings";
+        const failed =
+          status.status === "failed" ||
+          status.status === "cancelled" ||
+          status.status === "deleted";
+        const hasAssets = Boolean(assets.normalized || assets.angle_grid);
+
+        if (done && hasAssets) {
+          rememberCharacterJobId(jobId);
+          hydratedJobs.current.add(jobId);
           upsert(
             withDurableAssets(
               {
                 ...character,
                 projectId: status.project_id ?? character.projectId,
-                jobStatus:
-                  status.status === "completed" ||
-                  status.status === "completed_with_warnings"
-                    ? status.status
-                    : character.jobStatus,
+                jobStatus: status.status,
               },
               assets,
             ),
           );
-        } catch {
-          hydratedJobs.current.delete(character.jobId!);
+          return;
         }
-      })();
-    }
+
+        if (failed) {
+          hydratedJobs.current.add(jobId);
+          upsert({
+            ...character,
+            projectId: status.project_id ?? character.projectId,
+            jobStatus: status.status === "failed" ? "failed" : "cancelled",
+          });
+          return;
+        }
+
+        // Still generating — keep jobStatus fresh; retry on next tick.
+        if (status.status !== character.jobStatus) {
+          upsert({
+            ...character,
+            projectId: status.project_id ?? character.projectId,
+            jobStatus: status.status,
+          });
+        }
+      } catch {
+        // Allow retry on the next interval.
+      } finally {
+        inFlight.delete(jobId);
+      }
+    };
+
+    const tick = () => {
+      for (const character of characters) {
+        if (!character.jobId) continue;
+        void syncJob(character);
+      }
+    };
+
+    tick();
+    const id = window.setInterval(tick, 4000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
   }, [ready, isSignedIn, characters, getToken, upsert]);
 
   const selected = useMemo(() => {

@@ -17,7 +17,7 @@ export function StudioNav() {
   const pathname = usePathname();
 
   return (
-    <header className="relative z-50 flex h-[4.25rem] items-center justify-between gap-6 px-5 md:px-10 lg:px-14">
+    <header className="relative z-50 flex h-[4.25rem] items-center justify-between gap-6 border-b border-white/10 px-5 md:px-10 lg:px-14">
       <Link href="/projects" className="flex shrink-0 items-center gap-3">
         <span
           aria-hidden
@@ -82,7 +82,7 @@ export function StudioNav() {
           href="/projects"
           className="inline-flex items-center gap-2 border border-[#d4722a] bg-[#d4722a] px-4 py-2.5 font-arena-sans text-[11px] font-normal uppercase tracking-[0.16em] text-white transition hover:border-[#a8521c] hover:bg-[#a8521c] hover:text-white md:px-5"
         >
-          Feed story
+          New production
           <span aria-hidden className="text-sm leading-none">
             →
           </span>

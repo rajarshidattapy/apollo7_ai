@@ -3,13 +3,20 @@
 import { useAuth } from "@clerk/nextjs";
 import { useState } from "react";
 import { AuthedImage } from "@/components/characters/AuthedImage";
+import { DirectorNotice } from "@/components/characters/DirectorNotice";
 import {
   StudioButton,
   StudioLinkButton,
 } from "@/components/studio/StudioControls";
-import { ensureCastingProjectId, lockCharacter } from "@/lib/api";
+import {
+  ensureCastingProjectId,
+  formatApiError,
+  lockCharacter,
+  preferredBackendProjectId,
+} from "@/lib/api";
 import {
   canConfirmDirectorLock,
+  displayAssetUrl,
   isBackendLocked,
   localPortraitFrom,
   portraitFrom,
@@ -33,6 +40,14 @@ export function CharacterDetail({
 
   const portrait = portraitFrom(character);
   const localPortrait = localPortraitFrom(character);
+  const normalized = displayAssetUrl(character, "normalized") ?? portrait;
+  const angleGrid = displayAssetUrl(character, "angle_grid");
+  const publicNormalized = character.jobId
+    ? `/cast-assets/${character.jobId}/normalized.png`
+    : null;
+  const publicGrid = character.jobId
+    ? `/cast-assets/${character.jobId}/angle_grid.png`
+    : null;
   const backendLocked = isBackendLocked(character);
   const canLock =
     canConfirmDirectorLock(character) && Boolean(character.jobId) && !backendLocked;
@@ -48,7 +63,7 @@ export function CharacterDetail({
     try {
       const projectId = await ensureCastingProjectId(
         () => getToken(),
-        character.projectId,
+        preferredBackendProjectId(character.projectId),
       );
       const result = await lockCharacter(() => getToken(), projectId, {
         job_id: character.jobId,
@@ -75,7 +90,7 @@ export function CharacterDetail({
           "This face has no Backend character job. Click “Re-open lock session”, upload a still, wait for completion, then Confirm character lock.",
         );
       } else {
-        setError(raw);
+        setError(formatApiError(raw, "Lock failed"));
       }
     } finally {
       setLocking(false);
@@ -90,10 +105,10 @@ export function CharacterDetail({
       <div className="mt-4 flex flex-col gap-8 lg:flex-row">
         <div className="w-full max-w-sm shrink-0">
           <div className="aspect-[3/4] overflow-hidden border border-arena-line-dark bg-arena-ink cutout">
-            {portrait || localPortrait ? (
+            {portrait || localPortrait || publicNormalized ? (
               <AuthedImage
                 src={portrait}
-                fallbackSrc={localPortrait}
+                fallbackSrc={localPortrait ?? publicNormalized}
                 alt={character.name}
                 className="h-full w-full object-cover"
               />
@@ -129,7 +144,7 @@ export function CharacterDetail({
           )}
 
           {error ? (
-            <p className="mt-3 text-sm text-arena-sun">{error}</p>
+            <DirectorNotice title="Director · interrupt" body={error} tone="alert" />
           ) : null}
 
           <dl className="mt-8 grid gap-4 border-t border-arena-line-dark pt-6 font-mono text-[10px] uppercase tracking-[0.14em] sm:grid-cols-2">
@@ -142,7 +157,7 @@ export function CharacterDetail({
             <div>
               <dt className="text-arena-sepia">Plates locked</dt>
               <dd className="mt-1 font-display text-3xl normal-case tracking-normal text-arena-parchment">
-                {character.assets.angle_grid ? "Grid ready" : "—"}
+                {character.assets.angle_grid || angleGrid ? "Grid ready" : "—"}
               </dd>
             </div>
             <div>
@@ -177,10 +192,10 @@ export function CharacterDetail({
             <div className="mt-3 grid gap-3 sm:grid-cols-2">
               <div className="border border-arena-line-dark bg-arena-charcoal">
                 <div className="aspect-[3/4] overflow-hidden bg-arena-ink">
-                  {character.assets.normalized || portrait || localPortrait ? (
+                  {normalized || localPortrait || publicNormalized ? (
                     <AuthedImage
-                      src={character.assets.normalized ?? portrait}
-                      fallbackSrc={localPortrait}
+                      src={normalized}
+                      fallbackSrc={localPortrait ?? publicNormalized}
                       alt="Normalized"
                       className="h-full w-full object-cover"
                     />
@@ -196,9 +211,10 @@ export function CharacterDetail({
               </div>
               <div className="border border-arena-line-dark bg-arena-charcoal">
                 <div className="aspect-[3/4] overflow-hidden bg-arena-ink">
-                  {character.assets.angle_grid ? (
+                  {angleGrid || publicGrid ? (
                     <AuthedImage
-                      src={character.assets.angle_grid}
+                      src={angleGrid}
+                      fallbackSrc={publicGrid}
                       alt="Angle grid"
                       className="h-full w-full object-contain"
                     />

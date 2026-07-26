@@ -5,7 +5,7 @@ import { useState } from "react";
 import { IdentityStep } from "@/components/characters/IdentityStep";
 import { SourceCaptureStep } from "@/components/characters/SourceCaptureStep";
 import { LockReviewStep } from "@/components/characters/LockReviewStep";
-import { ensureCastingProjectId, lockCharacter } from "@/lib/api";
+import { ensureCastingProjectId, formatApiError, lockCharacter, preferredBackendProjectId } from "@/lib/api";
 import {
   confirmLock,
   type MockCharacter,
@@ -50,7 +50,7 @@ export function CharacterLockWizard({
     try {
       const projectId = await ensureCastingProjectId(
         () => getToken(),
-        locked.projectId,
+        preferredBackendProjectId(locked.projectId),
       );
       const result = await lockCharacter(() => getToken(), projectId, {
         job_id: locked.jobId,
@@ -72,7 +72,12 @@ export function CharacterLockWizard({
         },
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Lock failed");
+      setError(
+        formatApiError(
+          err instanceof Error ? err.message : "",
+          "Lock failed",
+        ),
+      );
     } finally {
       setConfirming(false);
     }

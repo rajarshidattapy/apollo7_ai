@@ -3,7 +3,58 @@ const GENAI_BASE = process.env.NEXT_PUBLIC_GENAI_URL ?? "http://localhost:8001";
 
 export type GetToken = () => Promise<string | null>;
 
-async function backendFetch(
+/** Turn Backend JSON / HTML error bodies into a short Director-facing line. */
+export function formatApiError(
+  raw: string,
+  fallback = "Something went wrong. Try again.",
+): string {
+  const text = (raw || "").trim();
+  if (!text) return fallback;
+
+  try {
+    const parsed = JSON.parse(text) as {
+      error?: { code?: string; message?: string; details?: { upstream_status?: number } };
+      message?: string;
+      detail?: string;
+    };
+    const code = parsed.error?.code;
+    const message = parsed.error?.message || parsed.message || parsed.detail;
+    if (code === "CHARACTER_APP_UNAVAILABLE" && message) return message;
+    if (
+      message &&
+      (code === "CHARACTER_SERVICE_ERROR" ||
+        text.includes("Databricks App Not Available") ||
+        parsed.error?.details?.upstream_status === 503)
+    ) {
+      if (
+        text.includes("Databricks App Not Available") ||
+        parsed.error?.details?.upstream_status === 503
+      ) {
+        return (
+          "Character App is stopped on Databricks (Free Edition auto-stops after 24h). " +
+          "Open Apps → start orpheus-character-dev, wait until Running, then retry."
+        );
+      }
+      return message;
+    }
+    if (message && message.length < 280 && !message.includes("<!DOCTYPE")) {
+      return message;
+    }
+  } catch {
+    /* not JSON */
+  }
+
+  if (text.includes("Databricks App Not Available")) {
+    return (
+      "Character App is stopped on Databricks. Start orpheus-character-dev in the " +
+      "Apps UI, then retry."
+    );
+  }
+  if (text.length > 220 || text.includes("<!DOCTYPE")) return fallback;
+  return text;
+}
+
+export async function backendFetch(
   path: string,
   init: RequestInit = {},
   getToken?: GetToken,
@@ -52,24 +103,36 @@ export async function fetchBackendMe(getToken: GetToken): Promise<{
   return res.json();
 }
 
+export type ProjectCreateBody = {
+  title: string;
+  source_language?: string;
+  target_languages?: string[];
+  genre?: string;
+  target_audience?: string;
+  target_duration_seconds?: number;
+  output_formats?: Array<"audio" | "video" | "both">;
+  creative_preferences?: {
+    tone?: string[];
+    visual_style?: string | null;
+    music_style?: string | null;
+    pacing?: string | null;
+    narration_style?: string | null;
+  };
+};
+
 export async function createProject(
   getToken: GetToken,
-  body: {
-    title: string;
-    source_language?: string;
-    target_languages?: string[];
-    genre?: string;
-    target_audience?: string;
-    target_duration_seconds?: number;
-    output_formats?: string[];
-  },
+  body: ProjectCreateBody,
 ): Promise<{ id: string; owner_id: string; title: string; status: string }> {
   const res = await backendFetch(
     "/v1/projects",
     { method: "POST", body: JSON.stringify(body) },
     getToken,
   );
-  if (!res.ok) throw new Error("Failed to create project");
+  if (!res.ok) {
+    const detail = await res.text().catch(() => "");
+    throw new Error(detail || "Failed to create project");
+  }
   return res.json();
 }
 
@@ -141,7 +204,9 @@ export async function createCharacterJob(
   );
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(detail || "Failed to start character lock job");
+    throw new Error(
+      formatApiError(detail, "Failed to start character lock job"),
+    );
   }
   return res.json();
 }
@@ -184,7 +249,7 @@ export async function lockCharacter(
   );
   if (!res.ok) {
     const detail = await res.text().catch(() => "");
-    throw new Error(detail || "Failed to lock character");
+    throw new Error(formatApiError(detail, "Failed to lock character"));
   }
   return res.json();
 }
@@ -233,14 +298,47 @@ function looksLikeUuid(value: string): boolean {
   );
 }
 
+/**
+ * Prefer an existing character project, else the active production's Backend UUID
+ * so cast locks onto the same project as screenplay / video-gen-prompt.
+ */
+export function preferredBackendProjectId(
+  characterProjectId?: string | null,
+): string | null {
+  if (characterProjectId && looksLikeUuid(characterProjectId)) {
+    return characterProjectId;
+  }
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem("orpheus.mockProduction");
+    if (!raw) return null;
+    const p = JSON.parse(raw) as { backendProjectId?: string | null };
+    if (p.backendProjectId && looksLikeUuid(p.backendProjectId)) {
+      return p.backendProjectId;
+    }
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
 /** Fetch an authenticated asset and return an object URL for img tags. */
 export async function fetchCharacterAssetObjectUrl(
   getToken: GetToken,
   filesApiUrl: string,
 ): Promise<string> {
-  const path = filesApiUrl.startsWith("http")
-    ? new URL(filesApiUrl).pathname
-    : filesApiUrl;
+  let path = filesApiUrl;
+  if (filesApiUrl.startsWith("http")) {
+    const url = new URL(filesApiUrl);
+    // Databricks Files API is not served by Backend — callers should pass
+    // /v1/character-jobs/.../assets/... or /v1/projects/.../media-assets/...
+    path = url.pathname + url.search;
+    if (path.includes("/api/2.0/fs/files")) {
+      throw new Error(
+        "Databricks Files API URLs cannot be loaded in the browser. Use Backend /v1 asset paths.",
+      );
+    }
+  }
   const res = await backendFetch(path, {}, getToken);
   if (!res.ok) throw new Error("Failed to load character asset");
   const blob = await res.blob();

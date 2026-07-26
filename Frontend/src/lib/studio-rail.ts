@@ -1,6 +1,6 @@
 /** Shared studio left-rail size + type — keep all page sidebars in lockstep. */
 export const STUDIO_RAIL =
-  "relative z-10 flex w-full shrink-0 flex-col bg-[#252017] lg:w-[18rem] lg:shrink-0";
+  "relative z-10 flex w-full shrink-0 flex-col border-r border-white/10 bg-[#0c0b09] lg:w-[18rem] lg:shrink-0";
 
 export const STUDIO_RAIL_LABEL =
   "font-arena-sans text-[11px] font-normal uppercase tracking-[0.28em]";

@@ -33,11 +33,25 @@ class CharacterServiceClient:
         return headers
 
     def _map_error(self, response: httpx.Response) -> AppError:
+        body = response.text[:2000]
+        # Free Edition Apps auto-stop after ~24h and return an HTML interstitial.
+        if response.status_code == 503 or "Databricks App Not Available" in body:
+            return AppError(
+                code="CHARACTER_APP_UNAVAILABLE",
+                message=(
+                    "Character App is stopped on Databricks (Free Edition auto-stops "
+                    "after 24h). Open Apps → start orpheus-character-dev, wait until "
+                    "Running, then retry."
+                ),
+                status_code=503,
+                details={"upstream_status": response.status_code},
+            )
+
         detail: Any
         try:
             detail = response.json()
         except Exception:
-            detail = {"raw": response.text[:500]}
+            detail = {"raw": body[:500]}
         return AppError(
             code="CHARACTER_SERVICE_ERROR",
             message="Character microservice request failed.",
