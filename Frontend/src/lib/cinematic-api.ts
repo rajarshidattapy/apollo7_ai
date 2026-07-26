@@ -162,6 +162,20 @@ export async function getCinematicProject(
   return parse<CinematicProject>(response);
 }
 
+export async function syncCinematicProject(
+  projectId: string,
+): Promise<CinematicProject> {
+  const response = await fetch(
+    `${API_BASE}/v1/cinematic/projects/${projectId}/sync`,
+    {
+      method: "POST",
+      headers: headers(false),
+      cache: "no-store",
+    },
+  );
+  return parse<CinematicProject>(response);
+}
+
 export async function createCinematicProject(
   input: CreateCinematicProject,
 ): Promise<CinematicProject> {
@@ -216,6 +230,20 @@ export async function downloadCinematicMaster(
     `${API_BASE}/v1/cinematic/projects/${projectId}/master`,
     { headers: headers(false), cache: "no-store" },
   );
+  if (!response.ok) {
+    await parse<never>(response);
+  }
+  return response.blob();
+}
+
+export async function downloadCinematicAsset(assetUrl: string): Promise<Blob> {
+  if (!assetUrl.startsWith("/v1/cinematic/")) {
+    throw new CinematicApiError("Production asset URL is invalid.", 400);
+  }
+  const response = await fetch(`${API_BASE}${assetUrl}`, {
+    headers: headers(false),
+    cache: "no-store",
+  });
   if (!response.ok) {
     await parse<never>(response);
   }

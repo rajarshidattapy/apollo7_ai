@@ -43,6 +43,17 @@ test("creates, approves, renders, and completes a cinematic short", async ({
   await expect(
     page.getByRole("heading", { name: "Locations", exact: true }),
   ).toBeVisible();
+  const characterReference = page.getByRole("img", {
+    name: "The Protagonist production reference",
+  });
+  await expect(characterReference).toBeVisible();
+  await expect
+    .poll(() =>
+      characterReference.evaluate(
+        (image: HTMLImageElement) => image.complete && image.naturalWidth > 0,
+      ),
+    )
+    .toBe(true);
 
   await page.getByRole("button", { name: "Approve cast & world" }).click();
   await expect(

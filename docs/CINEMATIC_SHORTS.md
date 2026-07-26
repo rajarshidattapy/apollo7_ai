@@ -2,7 +2,7 @@
 
 Orpheus now has a supervised, story-to-master production path for 30–60 second
 cinematic shorts. The same domain objects and approval hashes drive both the
-free local validation renderer and the production media-service package.
+free local validation renderer and the service-backed publication path.
 
 ## What is implemented
 
@@ -11,11 +11,11 @@ free local validation renderer and the production media-service package.
 | Idea | Normalized story and production profile | — |
 | Development | Logline, story spine, objective, obstacle, emotional change | Brief |
 | Screenplay | Five timed, filmable beats and continuity facts | Script |
-| World | Character, location, prop, visual bible | Cast & world |
-| Performance | Voice profile and rights state | Voices |
+| World | Generated character portrait and angle grid, location plate, prop reference, visual bible | Cast & world |
+| Performance | Voice profile, generated narration/music mix, captions, rights state | Voices |
 | Direction | Typed shot specs, action timing, lenses, blocking, prompt rules | Storyboard |
-| Generation | Preview/final candidate records and provider tasks | — |
-| Edit | 24 fps, 1920×1080 edit timeline and delivery manifest | Final cut |
+| Generation | Provider start/end keyframes, exact asset versions, final motion and critic scores | Generated keyframes |
+| Edit | Provider footage conformed to the exact runtime at 24 fps and 1920×1080, mixed audio, timeline and delivery manifest | Final cut |
 | Delivery | Immutable approval lineage and downloadable MP4 | — |
 
 When `OPENAI_API_KEY` is configured, the brief, screenplay, and world use
@@ -26,6 +26,24 @@ silently substituting mock creative work.
 `CINEMATIC_MEDIA_MODE=local` renders an honest slate master with H.264 video and
 AAC audio. It is for end-to-end workflow testing and is marked
 `not_for_publication`; it is not represented as generated cinematic footage.
+
+`CINEMATIC_MEDIA_MODE=services` executes the publication path:
+
+1. GPT Image generates the character identity, location, and hero-prop assets.
+2. The character service normalizes the identity and produces a multi-angle
+   grid. The cast/world gate cannot be approved until that job is complete.
+3. The audio service turns the approved script into a fictional-voice
+   narration/music mix and SRT captions.
+4. The provider compiler submits the approved production package to the video
+   service.
+5. Generated scene keyframes return to Orpheus for a second storyboard gate.
+   Approval sends the exact asset version and SHA-256 for every scene.
+6. The video service generates and critiques motion, then assembles its
+   provider master.
+7. Orpheus downloads that master, trims or pads it to the exact approved
+   runtime, scales/pads it to 1920×1080 at 24 fps, preserves native sound at a
+   lower level, mixes the approved narration/music track, and writes the final
+   H.264/AAC review master.
 
 The provider compiler translates approved Orpheus objects to the existing
 `/v1/video-jobs` contract. It:
@@ -51,15 +69,26 @@ GET  /v1/cinematic/providers
 POST /v1/cinematic/projects
 GET  /v1/cinematic/projects
 GET  /v1/cinematic/projects/{project_id}
+POST /v1/cinematic/projects/{project_id}/sync
 POST /v1/cinematic/projects/{project_id}/gates/{gate}
 POST /v1/cinematic/projects/{project_id}/artifacts/{artifact_id}/revisions
 GET  /v1/cinematic/projects/{project_id}/provider-package
+GET  /v1/cinematic/projects/{project_id}/assets/{asset_type}/{entity_id}
+GET  /v1/cinematic/projects/{project_id}/provider-assets/{job_id}/{asset_id}
 GET  /v1/cinematic/projects/{project_id}/master
 ```
 
 Approval rows include the exact artifact ID and SHA-256 content hash. Revisions
 are appended as immutable candidates with a parent revision; an approved object
 is never overwritten.
+
+`POST .../sync` is an idempotent lifecycle tick. The production room calls it
+only while character or video jobs are active. It reconciles durable provider
+state, creates the generated-keyframe review artifact, and assembles a completed
+provider master. A production deployment can call the same endpoint-equivalent
+service method from an ARQ/Lakeflow scheduler so progress does not depend on an
+open browser; reopening the production room is also sufficient to reconcile a
+completed provider job.
 
 ## Local run
 
@@ -109,11 +138,11 @@ secret manager, or in an ignored local `.env` for development.
    - Deployed character service URL and token:
      `CHARACTER_SERVICE_BASE_URL`, `CHARACTER_SERVICE_TOKEN`.
 4. **Audio**
-   - The existing audio work must be committed on a branch or exposed as a
-     deployed service before it can be safely integrated from this clean-main
-     worktree.
-   - The target interface is `AUDIO_SERVICE_BASE_URL` plus
-     `AUDIO_SERVICE_TOKEN`; an ElevenLabs key belongs inside that service.
+   - The backend adapter now consumes the existing `/api/audio/render` and
+     scoped `/out/...` asset contract.
+   - Provide `AUDIO_SERVICE_BASE_URL` plus `AUDIO_SERVICE_TOKEN`; the ElevenLabs
+     key belongs inside that service and must not be exposed to this backend or
+     frontend.
    - Voice cloning must remain opt-in and require recorded consent. Fictional
      stock/generated voices are the default.
 5. **Optional Seedance route**
@@ -132,14 +161,20 @@ secret manager, or in an ignored local `.env` for development.
      to an internal owner UUID. The fixed development UUID must never be treated
      as production authentication.
 
-## Remaining credential-gated verification
+## Verification status
 
-The local workflow, database migration, provider request compiler, frontend
-approval flow, and final MP4 assembly are tested. A publication-quality master
-cannot be truthfully certified until the deployed character, video, and audio
-services are connected and one paid staging run is reviewed for identity
-fidelity, temporal stability, dialogue sync, audio mix, cost, and retry
-behavior.
+The deterministic local workflow and the complete service-backed lifecycle are
+covered by tests. The service-backed integration uses contract-faithful fake
+image, character, audio, and video providers, exercises both storyboard gates,
+downloads authenticated assets, mixes audio, and probes the final MP4 for H.264,
+AAC, 1920×1080, 24 fps, and exact 30-second duration. The same production room
+is browser-tested at desktop, tablet, and mobile sizes.
+
+A publication-quality master cannot be truthfully certified until the deployed
+character, video, and audio services are connected and one paid staging run is
+reviewed for identity fidelity, temporal stability, dialogue sync, audio mix,
+cost, and retry behavior. Contract tests prove orchestration, not the aesthetic
+quality or availability of an external model.
 
 The current production dependency audit also reports unresolved high-severity
 advisories inherited through the repository's released Next.js/PostCSS/Sharp

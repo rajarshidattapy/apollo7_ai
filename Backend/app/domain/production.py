@@ -40,6 +40,8 @@ class ArtifactKind(StrEnum):
     PROP = "prop"
     VISUAL_BIBLE = "visual_bible"
     VOICE = "voice"
+    AUDIO = "audio"
+    CAPTIONS = "captions"
     SHOT = "shot"
     STORYBOARD = "storyboard"
     PREVIEW_CLIP = "preview_clip"
@@ -160,6 +162,7 @@ class CharacterSpec(BaseModel):
     reference_status: Literal["planned", "generated", "approved"] = "planned"
     provider_job_id: str | None = None
     preview_url: str | None = None
+    angle_grid_url: str | None = None
 
 
 class LocationSpec(BaseModel):

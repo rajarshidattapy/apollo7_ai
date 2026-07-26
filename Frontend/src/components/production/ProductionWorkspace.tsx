@@ -1,6 +1,7 @@
 "use client";
 
-import { FormEvent, useEffect, useMemo, useState } from "react";
+import Image from "next/image";
+import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   type ApprovalGate,
   type CinematicProject,
@@ -9,10 +10,12 @@ import {
   type ProductionArtifact,
   createCinematicProject,
   decideProductionGate,
+  downloadCinematicAsset,
   downloadCinematicMaster,
   listCinematicProjects,
   listCinematicProviders,
   reviseProductionArtifact,
+  syncCinematicProject,
 } from "@/lib/cinematic-api";
 
 const STAGES = [
@@ -43,7 +46,7 @@ const REVIEW_KINDS: Record<ApprovalGate, string[]> = {
   world: ["character", "location", "prop", "visual_bible"],
   voice: ["voice"],
   storyboard: ["shot", "storyboard"],
-  final_cut: ["final_clip", "edit_timeline", "delivery"],
+  final_cut: ["audio", "captions", "final_clip", "edit_timeline", "delivery"],
 };
 
 function field(
@@ -180,6 +183,59 @@ function ScriptReview({ artifact }: { artifact: ProductionArtifact }) {
   );
 }
 
+function AuthenticatedMedia({
+  assetUrl,
+  alt,
+  className,
+}: {
+  assetUrl: string;
+  alt: string;
+  className: string;
+}) {
+  const [objectUrl, setObjectUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    let nextUrl: string | null = null;
+    void downloadCinematicAsset(assetUrl)
+      .then((blob) => {
+        if (!active) return;
+        nextUrl = URL.createObjectURL(blob);
+        setObjectUrl(nextUrl);
+      })
+      .catch(() => {
+        if (active) setObjectUrl(null);
+      });
+    return () => {
+      active = false;
+      if (nextUrl) URL.revokeObjectURL(nextUrl);
+    };
+  }, [assetUrl]);
+
+  if (!objectUrl) {
+    return (
+      <div
+        className={`${className} flex items-center justify-center bg-ink`}
+        aria-label={`${alt} loading`}
+      >
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-muted">
+          Preparing reference
+        </span>
+      </div>
+    );
+  }
+  return (
+    <Image
+      src={objectUrl}
+      alt={alt}
+      width={1280}
+      height={720}
+      unoptimized
+      className={className}
+    />
+  );
+}
+
 function AssetBoard({
   artifacts,
   selectedId,
@@ -212,6 +268,19 @@ function AssetBoard({
             <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
               {cards.map((artifact) => {
                 const selected = artifact.id === selectedId;
+                const previewUrl =
+                  typeof artifact.payload.preview_url === "string"
+                    ? artifact.payload.preview_url
+                    : null;
+                const angleGridUrl =
+                  typeof artifact.payload.angle_grid_url === "string"
+                    ? artifact.payload.angle_grid_url
+                    : null;
+                const title = field(
+                  artifact.payload,
+                  "name",
+                  field(artifact.payload, "character_name", "Project look"),
+                );
                 return (
                   <button
                     key={artifact.id}
@@ -230,12 +299,22 @@ function AssetBoard({
                       </span>
                       <ArtifactState state={artifact.state} />
                     </div>
+                    {previewUrl && (
+                      <AuthenticatedMedia
+                        assetUrl={previewUrl}
+                        alt={`${title} production reference`}
+                        className="mt-4 aspect-video w-full border border-line object-cover"
+                      />
+                    )}
+                    {angleGridUrl && (
+                      <AuthenticatedMedia
+                        assetUrl={angleGridUrl}
+                        alt={`${title} approved angle grid`}
+                        className="mt-2 aspect-video w-full border border-line object-cover"
+                      />
+                    )}
                     <h3 className="mt-6 font-display text-2xl text-paper">
-                      {field(
-                        artifact.payload,
-                        "name",
-                        field(artifact.payload, "character_name", "Project look"),
-                      )}
+                      {title}
                     </h3>
                     <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-muted">
                       {field(
@@ -285,23 +364,83 @@ function StoryboardReview({
       (a, b) =>
         Number(a.payload.sequence ?? 0) - Number(b.payload.sequence ?? 0),
     );
+  const generatedAnchors = artifacts.find(
+    (item) => item.kind === "storyboard" && item.entity_id === "provider_anchors",
+  );
+  const anchorScenes =
+    generatedAnchors && Array.isArray(generatedAnchors.payload.scenes)
+      ? (generatedAnchors.payload.scenes as Array<Record<string, unknown>>)
+      : [];
   return (
     <div>
       <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
         <div>
           <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
-            Shot compiler
+            {generatedAnchors ? "Generated keyframe review" : "Shot compiler"}
           </p>
           <h2 className="mt-2 font-display text-4xl text-paper">
-            Storyboard & continuity
+            {generatedAnchors
+              ? "Approve the motion anchors"
+              : "Storyboard & continuity"}
           </h2>
         </div>
         <p className="max-w-md text-sm leading-relaxed text-muted">
-          Approving this board starts preview checks, final generation, and the
-          first assembled cut.
+          {generatedAnchors
+            ? "Check identity, geography, prop state, and screen direction. Approval releases final motion generation."
+            : "Approving this board starts keyframe generation and continuity checks."}
         </p>
       </div>
-      <ol className="mt-8 grid gap-3 md:grid-cols-2">
+      {generatedAnchors && (
+        <ol className="mt-8 grid gap-4">
+          {anchorScenes.map((scene, sceneIndex) => {
+            const assets = Array.isArray(scene.assets)
+              ? (scene.assets as Array<Record<string, unknown>>)
+              : [];
+            return (
+              <li
+                key={String(scene.scene_id ?? sceneIndex)}
+                className="border border-line bg-charcoal p-4"
+              >
+                <div className="flex items-baseline justify-between gap-4">
+                  <h3 className="font-display text-2xl text-paper">
+                    {String(scene.title ?? `Scene ${sceneIndex + 1}`)}
+                  </h3>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-accent">
+                    Scene {String(scene.sequence ?? sceneIndex + 1).padStart(2, "0")}
+                  </span>
+                </div>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {assets.map((asset, assetIndex) => {
+                    const previewUrl =
+                      typeof asset.preview_url === "string"
+                        ? asset.preview_url
+                        : null;
+                    const kind = String(asset.kind ?? `anchor ${assetIndex + 1}`);
+                    return (
+                      <div
+                        key={String(asset.asset_id ?? assetIndex)}
+                        className="border border-line bg-ink p-2"
+                      >
+                        {previewUrl && (
+                          <AuthenticatedMedia
+                            assetUrl={previewUrl}
+                            alt={`${String(scene.title ?? "Scene")} ${kind}`}
+                            className="aspect-video w-full object-cover"
+                          />
+                        )}
+                        <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
+                          {kind.replace("_", " ")} · v{String(asset.version ?? 1)}
+                        </p>
+                      </div>
+                    );
+                  })}
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+      {!generatedAnchors && <ol className="mt-8 grid gap-3 md:grid-cols-2">
         {shots.map((shot) => {
           const selected = shot.id === selectedId;
           return (
@@ -354,7 +493,7 @@ function StoryboardReview({
             </li>
           );
         })}
-      </ol>
+      </ol>}
     </div>
   );
 }
@@ -367,6 +506,13 @@ function FinalCut({
   masterUrl: string | null;
 }) {
   const delivery = project.artifacts.find((item) => item.kind === "delivery");
+  const provenance =
+    delivery &&
+    delivery.payload.provenance !== null &&
+    typeof delivery.payload.provenance === "object"
+      ? (delivery.payload.provenance as Record<string, unknown>)
+      : null;
+  const providerMaster = provenance?.mode === "provider_cinematic_render";
   return (
     <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
       <section>
@@ -393,14 +539,13 @@ function FinalCut({
             </div>
           )}
         </div>
-        {delivery &&
-          delivery.payload.provenance !== null &&
-          typeof delivery.payload.provenance === "object" && (
+        {provenance && (
             <p className="mt-3 text-xs leading-relaxed text-muted">
-              Local validation render. Paid cinematic providers are connected
-              through the same approved timeline contract.
+              {providerMaster
+                ? "Provider-generated motion conformed to the approved timeline, exact runtime, 1080p delivery profile, and final audio mix."
+                : "Local validation render. Paid cinematic providers use the same approved timeline contract."}
             </p>
-          )}
+        )}
       </section>
       <aside className="border border-line bg-surface p-5">
         <p className="font-mono text-xs uppercase tracking-[0.16em] text-accent">
@@ -677,6 +822,7 @@ export function ProductionWorkspace() {
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [revisionInstruction, setRevisionInstruction] = useState("");
   const [masterUrl, setMasterUrl] = useState<string | null>(null);
+  const syncingRef = useRef(false);
 
   async function load() {
     setLoading(true);
@@ -704,6 +850,60 @@ export function ProductionWorkspace() {
   useEffect(() => {
     void load();
   }, []);
+
+  const shouldPoll =
+    Boolean(project) &&
+    (["preview_generation", "final_generation", "edit_assembly"].includes(
+      project?.stage ?? "",
+    ) ||
+      project?.tasks.some((task) =>
+        ["queued", "running"].includes(task.status),
+      ) === true);
+  const activeProjectId = project?.id ?? null;
+
+  useEffect(() => {
+    if (!activeProjectId || !shouldPoll) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const projectId = activeProjectId;
+
+    const schedule = () => {
+      if (active) timer = setTimeout(() => void poll(), 2500);
+    };
+    const poll = async () => {
+      if (syncingRef.current) {
+        schedule();
+        return;
+      }
+      syncingRef.current = true;
+      try {
+        const snapshot = await syncCinematicProject(projectId);
+        if (!active) return;
+        setProject(snapshot);
+        setProjects((current) =>
+          current.map((item) => (item.id === snapshot.id ? snapshot : item)),
+        );
+        setError(null);
+      } catch (cause) {
+        if (active) {
+          setError(
+            cause instanceof Error
+              ? cause.message
+              : "Could not refresh generation progress.",
+          );
+        }
+      } finally {
+        syncingRef.current = false;
+        schedule();
+      }
+    };
+
+    schedule();
+    return () => {
+      active = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [activeProjectId, shouldPoll]);
 
   useEffect(() => {
     if (!project?.pending_gate) {
@@ -807,6 +1007,27 @@ export function ProductionWorkspace() {
     }
   }
 
+  async function refreshProduction() {
+    if (!project) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const snapshot = await syncCinematicProject(project.id);
+      setProject(snapshot);
+      setProjects((current) =>
+        current.map((item) => (item.id === snapshot.id ? snapshot : item)),
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not refresh provider status.",
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
   if (loading) return <LoadingWorkspace />;
 
   if (error && !project) {
@@ -840,6 +1061,12 @@ export function ProductionWorkspace() {
   );
   const brief = project.artifacts.find((item) => item.kind === "creative_brief");
   const script = project.artifacts.find((item) => item.kind === "script");
+  const reviewingGeneratedAnchors = project.artifacts.some(
+    (item) => item.kind === "storyboard" && item.entity_id === "provider_anchors",
+  );
+  const attentionTasks = project.tasks.filter((task) =>
+    ["failed", "needs_attention"].includes(task.status),
+  );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -969,6 +1196,33 @@ export function ProductionWorkspace() {
             project.stage === "completed") && (
             <FinalCut project={project} masterUrl={masterUrl} />
           )}
+          {project.stage === "needs_attention" && (
+            <div className="flex min-h-96 flex-col justify-center">
+              <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+                Production paused
+              </p>
+              <h2 className="mt-3 max-w-3xl font-display text-5xl text-paper">
+                A provider needs a human decision.
+              </h2>
+              <p className="mt-5 max-w-2xl text-sm leading-relaxed text-muted">
+                No approved work was discarded. Review the failed task below,
+                correct the provider issue, then refresh this production.
+              </p>
+              {attentionTasks.map((task) => (
+                <div
+                  key={task.id}
+                  className="mt-6 max-w-2xl border-l-2 border-accent bg-surface p-5"
+                >
+                  <p className="font-mono text-xs uppercase tracking-[0.14em] text-paper">
+                    {task.operation.replaceAll("_", " ")}
+                  </p>
+                  <p className="mt-2 text-sm leading-relaxed text-muted">
+                    {task.error ?? "The provider returned a needs-attention state."}
+                  </p>
+                </div>
+              ))}
+            </div>
+          )}
         </main>
 
         <aside className="bg-surface px-4 py-7 md:px-6 lg:sticky lg:top-0 lg:h-[calc(100vh-4rem)] lg:overflow-y-auto">
@@ -1010,9 +1264,14 @@ export function ProductionWorkspace() {
               >
                 {working
                   ? project.pending_gate === "storyboard"
-                    ? "Testing shots & assembling…"
+                    ? reviewingGeneratedAnchors
+                      ? "Releasing final motion…"
+                      : "Starting keyframe generation…"
                     : "Locking decision…"
-                  : GATE_LABEL[project.pending_gate]}
+                  : project.pending_gate === "storyboard" &&
+                      reviewingGeneratedAnchors
+                    ? "Approve generated keyframes"
+                    : GATE_LABEL[project.pending_gate]}
               </button>
 
               {selectedArtifact && project.pending_gate !== "final_cut" && (
@@ -1045,6 +1304,22 @@ export function ProductionWorkspace() {
                 </div>
               )}
             </>
+          ) : project.stage === "needs_attention" ? (
+            <div className="mt-6 border border-accent bg-ink p-5">
+              <p className="font-display text-2xl text-paper">Production paused</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                Approved artifacts remain locked to their exact versions. Resolve
+                the provider issue before continuing.
+              </p>
+              <button
+                type="button"
+                onClick={() => void refreshProduction()}
+                disabled={working}
+                className="mt-4 inline-flex min-h-11 w-full items-center justify-center border border-line px-4 py-3 font-mono text-xs uppercase tracking-[0.12em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60"
+              >
+                {working ? "Checking provider…" : "Refresh provider status"}
+              </button>
+            </div>
           ) : (
             <div className="mt-6 border border-line bg-ink p-5">
               <p className="font-display text-2xl text-paper">Production locked</p>
@@ -1067,7 +1342,11 @@ export function ProductionWorkspace() {
                     </span>
                     <span
                       className={`font-mono text-[11px] uppercase tracking-[0.1em] ${
-                        task.status === "completed" ? "text-heat-ok" : "text-muted"
+                        task.status === "completed"
+                          ? "text-heat-ok"
+                          : ["failed", "needs_attention"].includes(task.status)
+                            ? "text-accent"
+                            : "text-muted"
                       }`}
                     >
                       {task.status}

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from fastapi.responses import FileResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -72,6 +72,18 @@ async def get_cinematic_project(
     return await cinematic_production_service.snapshot(session, project_id, owner_id)
 
 
+@router.post(
+    "/projects/{project_id}/sync",
+    response_model=CinematicProjectResponse,
+)
+async def sync_cinematic_project(
+    project_id: UUID,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> CinematicProjectResponse:
+    return await cinematic_production_service.sync(session, project_id, owner_id)
+
+
 @router.get(
     "/projects/{project_id}/provider-package",
     response_model=VideoServicePackage,
@@ -137,6 +149,54 @@ async def revise_production_artifact(
     return ProductionCommandResponse(
         project=project,
         message="A new candidate revision is ready for review.",
+    )
+
+
+@router.get(
+    "/projects/{project_id}/assets/{asset_type}/{entity_id}",
+    response_class=FileResponse,
+)
+async def download_cinematic_asset(
+    project_id: UUID,
+    asset_type: str,
+    entity_id: str,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> FileResponse:
+    path, mime_type = await cinematic_production_service.asset_path(
+        session,
+        project_id,
+        owner_id,
+        asset_type,
+        entity_id,
+    )
+    return FileResponse(path, media_type=mime_type)
+
+
+@router.get(
+    "/projects/{project_id}/provider-assets/{job_id}/{asset_id}",
+    response_class=Response,
+)
+async def download_provider_asset(
+    project_id: UUID,
+    job_id: str,
+    asset_id: str,
+    owner_id: OwnerId,
+    session: DbSession,
+    version: int | None = Query(default=None, ge=1),
+) -> Response:
+    content, mime_type = await cinematic_production_service.provider_asset(
+        session,
+        project_id,
+        owner_id,
+        job_id,
+        asset_id,
+        version,
+    )
+    return Response(
+        content=content,
+        media_type=mime_type,
+        headers={"Cache-Control": "private, max-age=60"},
     )
 
 
