@@ -30,14 +30,104 @@ function partitionDuration(seconds: number): number {
   return best;
 }
 
+/** Normalize speaker labels for fuzzy cast matching. */
+function normalizeSpeakerKey(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[''`´’]/g, "")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(
+      /\b(voice|on phone|phone|offscreen|os|vo|narrator|interior|exterior)\b/g,
+      " ",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Map a screenplay / scene name onto a locked cast name.
+ * Video validation requires exact string equality with binding names, and
+ * unique character_job_id — so story names (RIYA) must become cast names.
+ */
+function resolveToLockedName(
+  storyName: string,
+  lockedNames: string[],
+): string {
+  if (lockedNames.length === 0) return storyName;
+  if (lockedNames.length === 1) return lockedNames[0];
+
+  const trimmed = storyName.trim();
+  if (!trimmed) return lockedNames[0];
+
+  const exact = lockedNames.find(
+    (n) => n.toLowerCase() === trimmed.toLowerCase(),
+  );
+  if (exact) return exact;
+
+  const key = normalizeSpeakerKey(trimmed);
+  if (!key) return lockedNames[0];
+
+  for (const locked of lockedNames) {
+    const lk = normalizeSpeakerKey(locked);
+    if (!lk) continue;
+    if (key === lk) return locked;
+    if (key.startsWith(lk) || lk.startsWith(key)) return locked;
+    const keyFirst = key.split(" ")[0];
+    const lockedFirst = lk.split(" ")[0];
+    if (keyFirst && lockedFirst && keyFirst === lockedFirst) return locked;
+  }
+
+  return lockedNames[0];
+}
+
+function uniqueLockedCast(characters: MockCharacter[]): MockCharacter[] {
+  const seenJobs = new Set<string>();
+  const out: MockCharacter[] = [];
+  for (const c of characters) {
+    const jobId = c.jobId?.trim();
+    if (!jobId || seenJobs.has(jobId)) continue;
+    seenJobs.add(jobId);
+    out.push(c);
+  }
+  return out;
+}
+
+function remapScreenplaySpeakers(
+  screenplay: Record<string, unknown>,
+  lockedNames: string[],
+): Record<string, unknown> {
+  const scenesRaw = Array.isArray(screenplay.scenes) ? screenplay.scenes : [];
+  const scenes = scenesRaw.map((scene) => {
+    if (!scene || typeof scene !== "object") return scene;
+    const s = scene as Record<string, unknown>;
+    const dialogueRaw = Array.isArray(s.dialogue) ? s.dialogue : [];
+    const dialogue = dialogueRaw.map((line) => {
+      if (!line || typeof line !== "object") return line;
+      const d = line as Record<string, unknown>;
+      const speaker = String(d.character_name || "");
+      if (!speaker) return d;
+      return {
+        ...d,
+        character_name: resolveToLockedName(speaker, lockedNames),
+      };
+    });
+    return { ...s, dialogue };
+  });
+  return { ...screenplay, scenes };
+}
+
 /** Prefer cached video-gen-prompt package + locked cast job IDs. */
 export function buildCreateBodyFromVideoPackage(args: {
   backendProjectId: string;
   package: Record<string, unknown>;
   characters: MockCharacter[];
 }): CreateVideoJobRequest {
-  const locked = args.characters.filter(
-    (c) => isBackendLocked(c) || (c.status === "locked" && c.jobId),
+  const locked = uniqueLockedCast(
+    args.characters.filter(
+      (c) => isBackendLocked(c) || (c.status === "locked" && c.jobId),
+    ),
   );
   if (locked.length === 0) {
     throw new Error(
@@ -45,10 +135,17 @@ export function buildCreateBodyFromVideoPackage(args: {
     );
   }
 
+  // Bindings are owned by locked cast only — never invent one binding per
+  // screenplay role with the same job_id (video App rejects duplicates).
   const bindings = locked.map((c, index) => ({
     character_id: `char_${index + 1}`,
     name: c.name,
     character_job_id: c.jobId as string,
+  }));
+  const lockedNames = bindings.map((b) => b.name);
+  const character_prompts = bindings.map((b) => ({
+    character_id: b.character_id,
+    name: b.name,
   }));
 
   const pkg = args.package;
@@ -71,9 +168,14 @@ export function buildCreateBodyFromVideoPackage(args: {
     const endFrame = frameCursor + duration * fps;
     const presentRaw = Array.isArray(scene.characters_present)
       ? (scene.characters_present as string[])
-      : bindings.map((b) => b.name);
-    const known = new Set(bindings.map((b) => b.name));
-    const present = presentRaw.filter((n) => known.has(n));
+      : lockedNames;
+    const present = [
+      ...new Set(
+        presentRaw
+          .map((n) => resolveToLockedName(String(n), lockedNames))
+          .filter(Boolean),
+      ),
+    ];
     const next = {
       ...scene,
       scene_id: String(scene.scene_id || `scene_${index + 1}`),
@@ -83,42 +185,20 @@ export function buildCreateBodyFromVideoPackage(args: {
       end_seconds: end,
       start_frame: frameCursor,
       end_frame: endFrame,
-      characters_present: present.length ? present : bindings.map((b) => b.name),
+      characters_present: present.length ? present : [...lockedNames],
     };
     cursor = end;
     frameCursor = endFrame;
     return next;
   });
 
-  const character_prompts =
-    Array.isArray(pkg.character_prompts) &&
-    (pkg.character_prompts as unknown[]).length > 0
-      ? (pkg.character_prompts as Array<Record<string, unknown>>).map(
-          (c, index) => ({
-            character_id:
-              String(c.character_id || bindings[index]?.character_id || `char_${index + 1}`),
-            name: String(c.name || bindings[index]?.name || `Character ${index + 1}`),
-          }),
-        )
-      : bindings.map((b) => ({
-          character_id: b.character_id,
-          name: b.name,
-        }));
-
-  // Align binding ids to character_prompts names when possible
-  const bindingsAligned = character_prompts.map((cp, index) => {
-    const byName = bindings.find(
-      (b) => b.name.toLowerCase() === String(cp.name).toLowerCase(),
-    );
-    return {
-      character_id: String(cp.character_id),
-      name: String(cp.name),
-      character_job_id:
-        byName?.character_job_id ||
-        bindings[index]?.character_job_id ||
-        bindings[0].character_job_id,
+  const rawScreenplay =
+    (pkg.screenplay as Record<string, unknown>) || {
+      version: 1,
+      title: String(pkg.title || "Untitled"),
+      scenes: [],
     };
-  });
+  const screenplay = remapScreenplaySpeakers(rawScreenplay, lockedNames);
 
   return {
     project: {
@@ -128,14 +208,10 @@ export function buildCreateBodyFromVideoPackage(args: {
       total_duration_seconds: cursor,
       total_frames: frameCursor,
       character_prompts,
-      screenplay: (pkg.screenplay as Record<string, unknown>) || {
-        version: 1,
-        title: String(pkg.title || "Untitled"),
-        scenes: [],
-      },
+      screenplay,
       scene_prompts,
     },
-    character_bindings: bindingsAligned,
+    character_bindings: bindings,
     output: { aspect_ratio: "16:9", resolution: "1080p" },
   };
 }
@@ -145,8 +221,10 @@ export function buildCreateBodyFromSession(args: {
   production: MockProduction;
   characters: MockCharacter[];
 }): CreateVideoJobRequest {
-  const locked = args.characters.filter(
-    (c) => c.status === "locked" && c.jobId && characterJobReady(c),
+  const locked = uniqueLockedCast(
+    args.characters.filter(
+      (c) => c.status === "locked" && c.jobId && characterJobReady(c),
+    ),
   );
   if (locked.length === 0) {
     throw new Error(
@@ -163,7 +241,7 @@ export function buildCreateBodyFromSession(args: {
     character_id: b.character_id,
     name: b.name,
   }));
-  const knownNames = new Set(bindings.map((b) => b.name));
+  const lockedNames = bindings.map((b) => b.name);
 
   const scenes = args.production.scenes;
   if (scenes.length === 0) {
@@ -176,10 +254,7 @@ export function buildCreateBodyFromSession(args: {
     const duration = partitionDuration(parseDurationSeconds(scene.duration));
     const end = cursor + duration;
     const endFrame = frameCursor + duration * FPS;
-    const present =
-      bindings.length === 1
-        ? [bindings[0].name]
-        : bindings.map((b) => b.name).filter((n) => knownNames.has(n));
+    const present = [...lockedNames];
 
     const prompt = {
       scene_id: `scene_${index + 1}`,
