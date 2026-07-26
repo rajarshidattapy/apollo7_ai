@@ -1,0 +1,40 @@
+bundle:
+  name: orpheus-audio-service
+  databricks_cli_version: ">= 1.3.0"
+  engine: direct
+
+include:
+  - resources/*.yml
+
+variables:
+  catalog_name:
+    default: orpheus_ai
+  schema_name:
+    default: audio_generation
+  volume_name:
+    default: audio_assets
+  app_name:
+    default: orpheus-audio
+  secret_scope_name:
+    default: orpheus_audio_secrets
+  trusted_backend_service_principal_name:
+    description: Application ID of the trusted Orpheus backend.
+  deployment_service_principal_name:
+    description: Application ID allowed to deploy and manage audio secrets.
+  app_service_principal_name:
+    description: Application ID of the Audio Databricks App.
+
+targets:
+  dev:
+    default: true
+    mode: development
+    workspace:
+      host: https://dbc-57c280f1-cc03.cloud.databricks.com
+    variables:
+      catalog_name: orpheus_ai_dev
+      app_name: orpheus-audio-dev
+  prod:
+    mode: production
+    variables:
+      catalog_name: orpheus_ai
+      app_name: orpheus-audio

@@ -1,2 +1,3 @@
 # Cursor agent skills (local / installed tooling — not product source)
 .cursor/skills/
+.tmp-character-assets/

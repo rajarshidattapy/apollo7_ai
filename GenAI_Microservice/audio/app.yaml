@@ -1,0 +1,20 @@
+command:
+  - uvicorn
+  - orpheus_audio.api:app
+  - --host
+  - 0.0.0.0
+  - --port
+  - "8000"
+env:
+  - name: ELEVENLABS_API_KEY
+    valueFrom: elevenlabs-api-key
+  - name: AUDIO_SERVICE_TOKEN
+    valueFrom: audio-service-token
+  - name: AUDIO_VOLUME_PATH
+    valueFrom: audio-assets
+  - name: ELEVENLABS_DIALOGUE_MODEL
+    value: eleven_v3
+  - name: ELEVENLABS_MUSIC_MODEL
+    value: music_v1
+  - name: ELEVENLABS_ENABLE_MUSIC
+    value: "true"

@@ -12,6 +12,7 @@ export type WorkflowNodeKind =
   | "planning"
   | "agent"
   | "director"
+  | "critic"
   | "correction"
   | "assembly"
   | "export";
@@ -175,6 +176,16 @@ export const nodeInspectors: Record<string, InspectorPayload> = {
     delegatedAgent: "Visual Agent",
     expectedOutcome: "Approve Scene 06 or open correction loop",
     state: "reviewing",
+  },
+  critic: {
+    title: "AI Critic",
+    reasoning:
+      "Quality harness finished. Identity, continuity, and dialogue checks landed — lip sync is the only fail that routes to Correction.",
+    confidence: 92,
+    currentTask: "Critic pass complete — handoff to Director",
+    delegatedAgent: "AI Critic",
+    expectedOutcome: "Gate closed; Correction opens only on failed strands",
+    state: "completed",
   },
   correction: {
     title: "Correction",

@@ -1,0 +1,165 @@
+resources:
+  jobs:
+    character_generation:
+      name: "[${bundle.target}] Orpheus character generation"
+      description: Normalize one character and create an eight-angle grid.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 2
+      timeout_seconds: 1800
+      queue:
+        enabled: true
+      email_notifications:
+        on_failure: ${var.alert_emails}
+        no_alert_for_skipped_runs: true
+      health:
+        rules:
+          - metric: RUN_DURATION_SECONDS
+            op: GREATER_THAN
+            value: 1200
+      tags:
+        service: orpheus-character
+        environment: ${bundle.target}
+      parameters:
+        - name: job_id
+          default: ""
+        - name: created_date
+          default: ""
+        - name: volume_root
+          default: /Volumes/${var.catalog_name}/${resources.schemas.character_schema.name}/${resources.volumes.character_assets.name}
+        - name: jobs_table
+          default: ${var.catalog_name}.${resources.schemas.character_schema.name}.character_jobs
+        - name: events_table
+          default: ${var.catalog_name}.${resources.schemas.character_schema.name}.character_generation_events
+        - name: model
+          default: gpt-image-2-2026-04-21
+        - name: prompt_version
+          default: character-v1
+        - name: secret_scope
+          default: ${resources.secret_scopes.character_secrets.name}
+        - name: secret_key
+          default: openai_api_key
+        - name: openai_proxy_url
+          default: ${var.openai_proxy_url}
+        - name: openai_proxy_app_name
+          default: ${var.app_name}
+        - name: proxy_token_key
+          default: worker_proxy_token
+      tasks:
+        - task_key: generate_character
+          timeout_seconds: 1800
+          max_retries: 0
+          retry_on_timeout: false
+          environment_key: character_environment
+          python_wheel_task:
+            package_name: orpheus_character
+            entry_point: generate
+            parameters:
+              - --job-id
+              - "{{job.parameters.job_id}}"
+              - --run-id
+              - "{{job.run_id}}"
+              - --created-date
+              - "{{job.parameters.created_date}}"
+              - --volume-root
+              - "{{job.parameters.volume_root}}"
+              - --jobs-table
+              - "{{job.parameters.jobs_table}}"
+              - --events-table
+              - "{{job.parameters.events_table}}"
+              - --model
+              - "{{job.parameters.model}}"
+              - --prompt-version
+              - "{{job.parameters.prompt_version}}"
+              - --secret-scope
+              - "{{job.parameters.secret_scope}}"
+              - --secret-key
+              - "{{job.parameters.secret_key}}"
+              - --openai-proxy-url
+              - "{{job.parameters.openai_proxy_url}}"
+              - --openai-proxy-app-name
+              - "{{job.parameters.openai_proxy_app_name}}"
+              - --proxy-token-key
+              - "{{job.parameters.proxy_token_key}}"
+              - --attempts
+              - "3"
+              - --concurrency
+              - "3"
+      environments:
+        - environment_key: character_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    character_schema_bootstrap:
+      name: "[${bundle.target}] Orpheus character schema bootstrap"
+      description: Create idempotent Delta tables and cost views.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 1
+      tasks:
+        - task_key: bootstrap_schema
+          max_retries: 0
+          timeout_seconds: 900
+          environment_key: character_environment
+          python_wheel_task:
+            package_name: orpheus_character
+            entry_point: bootstrap
+            parameters:
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_jobs
+              - --events-table
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_generation_events
+              - --databricks-costs-table
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_databricks_costs
+              - --summary-view
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_job_cost_summary
+              - --service-daily-view
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_service_daily_cost
+              - --app-name
+              - ${resources.apps.character_app.name}
+              - --storage-usd-per-gib-month
+              - ${var.storage_usd_per_gib_month}
+      environments:
+        - environment_key: character_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+
+    character_cost_reconciliation:
+      name: "[${bundle.target}] Orpheus character cost reconciliation"
+      description: Reconcile Lakeflow list-price cost and deletion tombstones.
+      run_as:
+        service_principal_name: ${var.worker_service_principal_name}
+      max_concurrent_runs: 1
+      schedule:
+        quartz_cron_expression: "0 0 * * * ?"
+        timezone_id: UTC
+        pause_status: ${var.reconciliation_pause_status}
+      email_notifications:
+        on_failure: ${var.alert_emails}
+        no_alert_for_skipped_runs: true
+      tasks:
+        - task_key: reconcile_costs
+          max_retries: 1
+          min_retry_interval_millis: 60000
+          timeout_seconds: 900
+          environment_key: character_environment
+          python_wheel_task:
+            package_name: orpheus_character
+            entry_point: reconcile
+            parameters:
+              - --jobs-table
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_jobs
+              - --databricks-costs-table
+              - ${var.catalog_name}.${resources.schemas.character_schema.name}.character_databricks_costs
+              - --volume-root
+              - /Volumes/${var.catalog_name}/${resources.schemas.character_schema.name}/${resources.volumes.character_assets.name}
+      environments:
+        - environment_key: character_environment
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl

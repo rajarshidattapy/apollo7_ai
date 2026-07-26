@@ -20,7 +20,7 @@ export function LandingHero() {
             initial={reduce ? false : { opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.5 }}
-            className="font-mono text-[10px] uppercase tracking-[0.28em] text-accent"
+            className="font-mono text-[10px] uppercase tracking-[0.28em] text-arena-sun"
           >
             Cinematic operating system
           </motion.p>
@@ -51,7 +51,7 @@ export function LandingHero() {
           >
             <Link
               href="/projects"
-              className="inline-flex items-center gap-3 border border-accent bg-accent px-7 py-3.5 font-mono text-[11px] uppercase tracking-[0.18em] text-paper transition hover:bg-accent-deep"
+              className="inline-flex items-center gap-3 border border-arena-sun bg-arena-sun px-7 py-3.5 font-mono text-[11px] uppercase tracking-[0.18em] text-paper transition hover:bg-arena-sun-deep"
             >
               Enter the studio
               <span aria-hidden>→</span>

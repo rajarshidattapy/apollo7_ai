@@ -35,8 +35,11 @@ import {
 
 const nodeTypes = { orpheus: OrpheusWorkflowNode };
 
-const NODE_W = 156;
-const NODE_H = 84;
+const NODE_W = 188;
+const NODE_H = 100;
+
+/** Bump when genome nodes/edges change so React Flow remounts (HMR-safe). */
+const GENOME_TOPOLOGY = "v3-node-size";
 
 /** Always keep neighbors in frame so punch-in never empties the canvas. */
 const NEIGHBORS: Record<string, string[]> = {
@@ -47,8 +50,9 @@ const NEIGHBORS: Record<string, string[]> = {
   audio: ["planning", "visual", "casting", "director"],
   casting: ["planning", "audio", "localization", "director"],
   localization: ["casting", "director"],
-  director: ["visual", "audio", "casting", "correction", "assembly"],
-  correction: ["director", "assembly"],
+  director: ["visual", "audio", "casting", "critic", "assembly"],
+  critic: ["director", "correction"],
+  correction: ["critic", "visual"],
   assembly: ["director", "export", "correction"],
   export: ["assembly"],
 };
@@ -133,6 +137,12 @@ function buildEdges(activeIds: Set<string>): Edge[] {
     },
     {
       source: "director",
+      target: "critic",
+      sourceHandle: "to-critic",
+      targetHandle: "in",
+    },
+    {
+      source: "critic",
       target: "correction",
       sourceHandle: "to-correction",
       targetHandle: "in",
@@ -169,12 +179,12 @@ function buildEdges(activeIds: Set<string>): Edge[] {
       pathOptions: { offset: 24, borderRadius: 14 },
       animated: active,
       style: {
-        stroke: active ? "#e10600" : "#8a8580",
+        stroke: active ? "#d4722a" : "#8a7d68",
         strokeWidth: active ? 2 : 1.35,
       },
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: active ? "#e10600" : "#8a8580",
+        color: active ? "#d4722a" : "#8a7d68",
         width: 14,
         height: 14,
       },
@@ -182,7 +192,11 @@ function buildEdges(activeIds: Set<string>): Edge[] {
   });
 }
 
-function CanvasInner() {
+function CanvasInner({
+  onNodeSelect,
+}: {
+  onNodeSelect?: (nodeId: string | null) => void;
+}) {
   const { production } = useSessionProduction();
   const { fitView, getNodes } = useReactFlow();
   const cue = useMemo(() => buildActivityCue(production), [production]);
@@ -193,12 +207,13 @@ function CanvasInner() {
 
   const layoutNodes: OrpheusNode[] = useMemo(() => {
     return baseNodeLayout().map((n) => {
-      const tall = n.id === "director" || n.id === "planning";
+      const tall =
+        n.id === "director" || n.id === "planning" || n.id === "critic";
       return {
         id: n.id,
         type: "orpheus" as const,
         position: n.position,
-        style: { width: NODE_W, height: tall ? 108 : NODE_H },
+        style: { width: NODE_W, height: tall ? 120 : NODE_H },
         data: {
           ...n.data,
           state: states[n.id],
@@ -206,7 +221,13 @@ function CanvasInner() {
         selected: cue.focusNodeIds.includes(n.id),
       };
     });
-  }, [states, cue.focusNodeIds]);
+    // GENOME_TOPOLOGY forces recompute after topology edits / Fast Refresh
+  }, [states, cue.focusNodeIds, GENOME_TOPOLOGY]);
+
+  const topologyIds = useMemo(
+    () => layoutNodes.map((n) => n.id).join("|"),
+    [layoutNodes],
+  );
 
   const activeEdgeIds = useMemo(() => {
     return new Set(
@@ -275,7 +296,7 @@ function CanvasInner() {
   useEffect(() => {
     setNodes(layoutNodes);
     setEdges(buildEdges(activeEdgeIds));
-  }, [layoutNodes, activeEdgeIds, setNodes, setEdges]);
+  }, [layoutNodes, topologyIds, activeEdgeIds, setNodes, setEdges]);
 
   // After nodes sync, keep them framed
   useEffect(() => {
@@ -313,10 +334,10 @@ function CanvasInner() {
         {
           ...connection,
           animated: true,
-          style: { stroke: "#e10600", strokeWidth: 2 },
+          style: { stroke: "#d4722a", strokeWidth: 2 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: "#e10600",
+            color: "#d4722a",
             width: 16,
             height: 16,
           },
@@ -327,12 +348,12 @@ function CanvasInner() {
   };
 
   return (
-    <div className="relative h-full min-h-[280px] w-full bg-charcoal">
+    <div className="relative h-full min-h-[280px] w-full bg-arena-ink">
       <div className="pointer-events-none absolute left-3 top-3 z-10">
-        <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-accent">
+        <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-arena-sun">
           Production genome
         </p>
-        <h2 className="font-display text-lg text-paper/90 md:text-xl">
+        <h2 className="font-display text-lg text-arena-parchment/90 md:text-xl">
           Workflow canvas
         </h2>
       </div>
@@ -364,6 +385,7 @@ function CanvasInner() {
         onNodeClick={(_, node) => {
           setFollowMode(false);
           setSelectedId(node.id);
+          onNodeSelect?.(node.id);
           void fitView({
             nodes: expandFocus([node.id]).map((id) => ({ id })),
             padding: 0.4,
@@ -371,7 +393,10 @@ function CanvasInner() {
             maxZoom: 1.05,
           });
         }}
-        onPaneClick={() => setSelectedId(null)}
+        onPaneClick={() => {
+          setSelectedId(null);
+          onNodeSelect?.(null);
+        }}
         onMoveStart={(event) => {
           if (event == null) return;
           const type = "type" in event ? String(event.type) : "";
@@ -385,7 +410,7 @@ function CanvasInner() {
             cameraToken.current += 1;
           }
         }}
-        className="bg-charcoal"
+        className="bg-arena-ink"
       >
         <Background
           variant={BackgroundVariant.Lines}
@@ -400,8 +425,8 @@ function CanvasInner() {
           maskColor="rgba(10,10,10,0.75)"
           nodeColor={(n) => {
             const state = (n.data as OrpheusNode["data"] | undefined)?.state;
-            if (state === "running" || state === "reviewing") return "#e10600";
-            if (state === "completed") return "#f2efe9";
+            if (state === "running" || state === "reviewing") return "#d4722a";
+            if (state === "completed") return "#e8d9a8";
             return "#2a2a2a";
           }}
         />
@@ -415,7 +440,7 @@ function CanvasInner() {
             cameraToken.current += 1;
             showAll(true);
           }}
-          className="border border-line bg-ink/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-muted hover:border-accent hover:text-accent"
+          className="border border-arena-line-dark bg-arena-charcoal/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia hover:border-arena-sun hover:text-arena-sun"
         >
           Show all
         </button>
@@ -425,30 +450,37 @@ function CanvasInner() {
             setFollowMode(true);
             followFocus(cue.focusNodeIds, true);
           }}
-          className={`border bg-ink/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] ${
+          className={`border bg-arena-charcoal/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] ${
             followMode
-              ? "border-accent text-accent"
-              : "border-accent/60 text-accent hover:border-accent"
+              ? "border-arena-sun text-arena-sun"
+              : "border-arena-sun/60 text-arena-sun hover:border-arena-sun"
           }`}
         >
           {followMode ? "Following…" : "Follow activity"}
         </button>
       </div>
 
-      {inspector ? (
+      {inspector && selectedId !== "critic" ? (
         <NodeInspector
           payload={inspector}
-          onClose={() => setSelectedId(null)}
+          onClose={() => {
+            setSelectedId(null);
+            onNodeSelect?.(null);
+          }}
         />
       ) : null}
     </div>
   );
 }
 
-export function WorkflowCanvas() {
+export function WorkflowCanvas({
+  onNodeSelect,
+}: {
+  onNodeSelect?: (nodeId: string | null) => void;
+} = {}) {
   return (
-    <ReactFlowProvider>
-      <CanvasInner />
+    <ReactFlowProvider key={GENOME_TOPOLOGY}>
+      <CanvasInner onNodeSelect={onNodeSelect} />
     </ReactFlowProvider>
   );
 }

@@ -21,7 +21,7 @@ const stateLabel: Record<AgentState, string> = {
   failed: "Failed",
 };
 
-const handleCls = "!h-2 !w-2 !border-0 !bg-accent";
+const handleCls = "!h-2 !w-2 !border-0 !bg-arena-sun";
 
 /** Fan-out / fan-in ports so edges don’t stack on one midpoint. */
 function NodeHandles({ kind }: { kind: WorkflowNodeKind }) {
@@ -100,7 +100,7 @@ function NodeHandles({ kind }: { kind: WorkflowNodeKind }) {
         <Handle
           type="source"
           position={Position.Right}
-          id="to-correction"
+          id="to-critic"
           className={handleCls}
           style={{ top: "32%" }}
         />
@@ -110,6 +110,25 @@ function NodeHandles({ kind }: { kind: WorkflowNodeKind }) {
           id="to-assembly"
           className={handleCls}
           style={{ top: "68%" }}
+        />
+      </>
+    );
+  }
+
+  if (kind === "critic") {
+    return (
+      <>
+        <Handle
+          type="target"
+          position={Position.Left}
+          id="in"
+          className={handleCls}
+        />
+        <Handle
+          type="source"
+          position={Position.Right}
+          id="to-correction"
+          className={handleCls}
         />
       </>
     );
@@ -161,16 +180,17 @@ function NodeHandles({ kind }: { kind: WorkflowNodeKind }) {
 export function OrpheusWorkflowNode({ data, selected }: NodeProps<OrpheusNode>) {
   const active = data.state === "running" || data.state === "reviewing";
   const isDirector = data.kind === "director";
+  const isHero = isDirector || data.kind === "critic";
 
   return (
     <div
-      className={`relative h-full w-full bg-surface px-3 py-2.5 cutout transition-transform duration-500 ease-out ${
-        selected ? "focus-frame" : "border border-line"
+      className={`relative h-full w-full bg-arena-ink px-3.5 py-3 cutout transition-transform duration-500 ease-out ${
+        selected ? "focus-frame" : "border border-arena-line-dark"
       } ${active ? "z-10 scale-[1.04]" : "scale-100"}`}
     >
       {active ? (
         <span
-          className={`pointer-events-none absolute -inset-1 rounded-sm border border-accent/40 ${
+          className={`pointer-events-none absolute -inset-1 rounded-sm border border-arena-sun/40 ${
             isDirector ? "animate-heartbeat" : "animate-pulse-ring"
           }`}
           aria-hidden
@@ -180,43 +200,43 @@ export function OrpheusWorkflowNode({ data, selected }: NodeProps<OrpheusNode>) 
       <NodeHandles kind={data.kind} />
 
       <div className="flex items-start justify-between gap-3">
-        <div>
+        <div className="min-w-0">
           <p
-            className={`font-display leading-none text-paper ${
-              isDirector ? "text-xl" : "text-lg"
+            className={`font-display leading-none text-arena-parchment ${
+              isHero ? "text-xl" : "text-lg"
             }`}
           >
             {data.label}
           </p>
           {data.subtitle ? (
-            <p className="mt-1 font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+            <p className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.16em] text-arena-sepia">
               {data.subtitle}
             </p>
           ) : null}
         </div>
         <span
-          className={`mt-0.5 font-mono text-[9px] uppercase tracking-[0.14em] ${
+          className={`mt-0.5 shrink-0 font-mono text-[10px] uppercase tracking-[0.14em] ${
             data.state === "failed"
-              ? "text-accent"
+              ? "text-arena-sun"
               : data.state === "completed"
                 ? "text-heat-ok"
                 : active
-                  ? "text-accent"
-                  : "text-muted"
+                  ? "text-arena-sun"
+                  : "text-arena-sepia"
           }`}
         >
           {stateLabel[data.state]}
         </span>
       </div>
 
-      <div className="mt-3 h-px w-full bg-line" />
-      <div className="mt-2 flex items-center gap-2">
+      <div className="mt-3.5 h-px w-full bg-arena-line-dark" />
+      <div className="mt-2.5 flex items-center gap-2">
         <span
           className={`h-1.5 w-1.5 rounded-full ${
-            active ? "bg-accent animate-heartbeat" : "bg-muted"
+            active ? "bg-arena-sun animate-heartbeat" : "bg-arena-sepia"
           }`}
         />
-        <span className="font-mono text-[9px] uppercase tracking-[0.16em] text-muted">
+        <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-arena-sepia">
           {data.kind === "agent" ? "Agent" : "Stage"}
         </span>
       </div>

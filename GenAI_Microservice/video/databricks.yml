@@ -1,0 +1,97 @@
+bundle:
+  name: orpheus-video-service
+  databricks_cli_version: ">= 1.3.0"
+  engine: direct
+
+include:
+  - resources/*.yml
+
+artifacts:
+  video_wheel:
+    type: whl
+    path: .
+    build: uv build --wheel
+
+variables:
+  catalog_name:
+    description: Dedicated Unity Catalog catalog.
+    default: orpheus_ai
+  schema_name:
+    description: Video workflow schema.
+    default: video_generation
+  volume_name:
+    description: Managed video workflow asset volume.
+    default: video_assets
+  app_name:
+    description: Databricks App name.
+    default: orpheus-video
+  video_secret_scope_name:
+    description: Gemini and worker-proxy secret scope.
+    default: orpheus_video_secrets
+  openai_secret_scope_name:
+    description: Existing character-service scope containing openai_api_key.
+    default: orpheus_character_secrets
+  warehouse_id:
+    description: Existing SQL warehouse ID.
+    default: 8f04f23fe6eeccdc
+  worker_service_principal_name:
+    description: Application ID that runs Lakeflow tasks.
+  trusted_backend_service_principal_name:
+    description: Application ID of the trusted frontend backend.
+  deployment_service_principal_name:
+    description: Application ID of the bundle deployment identity.
+  app_service_principal_name:
+    description: Application ID of the Video Databricks App identity.
+  character_app_name:
+    description: Character App bound as an app-to-app resource.
+    default: orpheus-character
+  character_service_url:
+    description: Private Character App URL.
+    default: https://orpheus-character-dev-7474659656753739.aws.databricksapps.com
+  provider_proxy_url:
+    description: Private Video App URL used by Lakeflow provider calls.
+  provider_proxy_app_name:
+    description: Video App allowed for worker M2M provider-proxy calls.
+    default: orpheus-video
+  alert_emails:
+    description: Optional failure notification recipients.
+    type: complex
+    default: []
+  reconciliation_pause_status:
+    description: Lakeflow billing reconciliation schedule state.
+    default: UNPAUSED
+
+targets:
+  dev:
+    default: true
+    mode: development
+    workspace:
+      host: https://dbc-57c280f1-cc03.cloud.databricks.com
+    variables:
+      catalog_name: orpheus_ai_dev
+      app_name: orpheus-video-dev
+      character_app_name: orpheus-character-dev
+      provider_proxy_app_name: orpheus-video-dev
+      reconciliation_pause_status: PAUSED
+  cinematic:
+    mode: development
+    workspace:
+      host: https://dbc-57c280f1-cc03.cloud.databricks.com
+    variables:
+      catalog_name: orpheus_ai_dev
+      schema_name: cinematic_video_generation
+      volume_name: cinematic_video_assets
+      app_name: orpheus-cinematic-video
+      video_secret_scope_name: orpheus_cinematic_video_secrets
+      character_app_name: orpheus-character-dev
+      character_service_url: https://orpheus-character-dev-7474659656753739.aws.databricksapps.com
+      provider_proxy_app_name: orpheus-cinematic-video
+      provider_proxy_url: https://orpheus-cinematic-video-7474659656753739.aws.databricksapps.com
+      reconciliation_pause_status: PAUSED
+  prod:
+    mode: production
+    variables:
+      catalog_name: orpheus_ai
+      app_name: orpheus-video
+      character_app_name: orpheus-character
+      provider_proxy_app_name: orpheus-video

@@ -56,7 +56,7 @@ export function NeuralPoster() {
               y1={a.cy}
               x2={b.cx}
               y2={b.cy}
-              stroke={active ? "#e10600" : "#4a4642"}
+              stroke={active ? "#d4722a" : "#4a4642"}
               strokeWidth={active ? 0.28 : 0.14}
               opacity={active ? 0.85 : 0.55}
             />
@@ -71,7 +71,7 @@ export function NeuralPoster() {
                 cy={n.cy}
                 r={n.r}
                 fill="none"
-                stroke="#e10600"
+                stroke="#d4722a"
                 strokeWidth={0.25}
                 animate={{ scale: [1, 2.1], opacity: [0.4, 0] }}
                 transition={{ duration: 2.8, repeat: Infinity }}
@@ -82,7 +82,7 @@ export function NeuralPoster() {
               cx={n.cx}
               cy={n.cy}
               r={n.r}
-              fill={n.pulse || n.active ? "#e10600" : "#c8c4bc"}
+              fill={n.pulse || n.active ? "#d4722a" : "#c8c4bc"}
               initial={reduce ? false : { opacity: 0 }}
               animate={{ opacity: 1 }}
               transition={{ delay: 0.15 + i * 0.04 }}

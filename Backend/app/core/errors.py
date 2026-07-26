@@ -34,6 +34,9 @@ class ErrorResponse(BaseModel):
 
 async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     request_id = getattr(request.state, "request_id", str(uuid4()))
+    headers: dict[str, str] = {}
+    if exc.status_code == 401:
+        headers["WWW-Authenticate"] = "Bearer"
     return JSONResponse(
         status_code=exc.status_code,
         content=ErrorResponse(
@@ -44,6 +47,7 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
                 request_id=request_id,
             )
         ).model_dump(),
+        headers=headers,
     )
 
 

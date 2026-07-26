@@ -34,6 +34,13 @@ class CharacterCastRequest(BaseModel):
     visual_reference_asset_id: UUID | None = None
 
 
+class CharacterLockRequest(BaseModel):
+    job_id: str = Field(..., min_length=1)
+    name: str = Field(..., min_length=1, max_length=255)
+    role: str = Field(..., min_length=1, max_length=255)
+    notes: str | None = Field(default=None, max_length=4000)
+
+
 class SceneGenerateRequest(BaseModel):
     job_types: list[GenerationType] = Field(default_factory=lambda: [GenerationType.NARRATION])
 
