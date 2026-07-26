@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import copy
 import hashlib
 import json
 import re
@@ -21,6 +23,7 @@ from app.domain.production import (
     ApprovalGate,
     ArtifactKind,
     ArtifactState,
+    AutopilotMode,
     CharacterSpec,
     CinematicProjectCreate,
     CinematicScript,
@@ -153,6 +156,19 @@ def _slug(value: str) -> str:
     return compact[:64] or "entity"
 
 
+def _merge_patch(target: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    value = copy.deepcopy(target)
+    for key, replacement in patch.items():
+        if (
+            isinstance(replacement, dict)
+            and isinstance(value.get(key), dict)
+        ):
+            value[key] = _merge_patch(value[key], replacement)
+        else:
+            value[key] = copy.deepcopy(replacement)
+    return value
+
+
 def _to_artifact_response(row: ProductionArtifactORM) -> ArtifactResponse:
     return ArtifactResponse(
         id=row.id,
@@ -263,6 +279,7 @@ class CinematicProductionService:
             to_stage=ProductionStage.BRIEF_REVIEW,
             payload={"design_center": "cinematic_short"},
         )
+        await self._advance_autopilot_until_blocked(session, project)
         await session.flush()
         return await self.snapshot(session, project.id, owner_id)
 
@@ -410,6 +427,7 @@ class CinematicProductionService:
             return await self.snapshot(session, project.id, owner_id)
 
         await self._advance_after_gate(session, project, gate)
+        await self._advance_autopilot_until_blocked(session, project)
         await session.flush()
         return await self.snapshot(session, project.id, owner_id)
 
@@ -432,21 +450,89 @@ class CinematicProductionService:
                 message="Production artifact not found.",
                 status_code=404,
             )
-        payload = dict(artifact.payload or {})
-        payload.update(payload_patch)
-        payload["revision_instruction"] = instruction
-        payload["preserve"] = preserve
+        kind = ArtifactKind(artifact.kind)
+        model_by_kind: dict[ArtifactKind, type[Any]] = {
+            ArtifactKind.CREATIVE_BRIEF: CreativeBrief,
+            ArtifactKind.SCRIPT: CinematicScript,
+            ArtifactKind.CHARACTER: CharacterSpec,
+            ArtifactKind.LOCATION: LocationSpec,
+            ArtifactKind.PROP: PropSpec,
+            ArtifactKind.VISUAL_BIBLE: VisualBible,
+            ArtifactKind.VOICE: VoiceProfile,
+            ArtifactKind.SHOT: ShotSpec,
+        }
+        output_model = model_by_kind.get(kind)
+        if output_model is None:
+            raise AppError(
+                code="ARTIFACT_REVISION_NOT_SUPPORTED",
+                message=(
+                    "Revise an individual shot or generated keyframe rather than "
+                    f"the {kind.value.replace('_', ' ')} container."
+                ),
+                status_code=409,
+            )
+        current_payload = {
+            key: value
+            for key, value in (artifact.payload or {}).items()
+            if key != "generation_metadata"
+        }
+        patched_payload = _merge_patch(current_payload, payload_patch)
+        try:
+            current_model = output_model.model_validate(patched_payload)
+        except ValueError as error:
+            raise AppError(
+                code="INVALID_ARTIFACT_PATCH",
+                message="The requested payload patch violates the production schema.",
+                status_code=422,
+                details={"reason": str(error)},
+            ) from error
+        draft = await cinematic_director.revise(
+            current=current_model,
+            instruction=instruction,
+            preserve=preserve,
+            output_model=output_model,
+            fallback=lambda: self._deterministic_revision(
+                kind,
+                current_model,
+                instruction,
+            ),
+        )
+        revised_model = draft.value
+        if hasattr(revised_model, "entity_id"):
+            revised_model.entity_id = artifact.entity_id
+        next_revision = artifact.revision + 1
+        if kind in {
+            ArtifactKind.CHARACTER,
+            ArtifactKind.LOCATION,
+            ArtifactKind.PROP,
+        }:
+            await self._regenerate_world_reference(
+                session,
+                project,
+                kind=kind,
+                model=revised_model,
+                revision=next_revision,
+            )
+        payload = revised_model.model_dump(mode="json")
+        payload["generation_metadata"] = {
+            **draft.metadata(),
+            "revision_instruction": instruction,
+            "preserve": preserve,
+        }
         artifact.state = ArtifactState.SUPERSEDED
-        await self._create_artifact(
+        revised_artifact = await self._create_artifact(
             session,
             project.id,
-            ArtifactKind(artifact.kind),
+            kind,
             artifact.entity_id,
             payload,
             parent_revision_id=artifact.id,
             created_by="director_revision",
         )
-        stage = self._review_stage_for_kind(ArtifactKind(artifact.kind))
+        if kind == ArtifactKind.SHOT:
+            await self._refresh_storyboard_artifact(session, project)
+        await self._invalidate_remote_video(session, project)
+        stage = self._review_stage_for_kind(kind)
         before = ProductionStage(project.production_stage)
         project.production_stage = stage
         project.status = ProjectStatus.AWAITING_HUMAN_REVIEW
@@ -460,10 +546,517 @@ class CinematicProductionService:
                 "artifact_id": str(artifact.id),
                 "instruction": instruction,
                 "preserve": preserve,
+                "revised_artifact_id": str(revised_artifact.id),
             },
         )
         await session.flush()
         return await self.snapshot(session, project.id, owner_id)
+
+    async def revise_provider_asset(
+        self,
+        session: AsyncSession,
+        project_id: UUID,
+        owner_id: UUID,
+        *,
+        scene_id: str,
+        asset_id: str,
+        instruction: str,
+        expected_scene_version: int,
+        expected_asset_version: int,
+    ) -> CinematicProjectResponse:
+        project = await self._get_owned(session, project_id, owner_id)
+        if (
+            ProductionStage(project.production_stage)
+            != ProductionStage.STORYBOARD_REVIEW
+            or not (project.production_profile or {}).get(
+                "remote_anchor_review"
+            )
+        ):
+            raise AppError(
+                code="REMOTE_ASSET_NOT_REVIEWABLE",
+                message="Generated keyframes can only be revised during their review.",
+                status_code=409,
+            )
+        task = await self._remote_video_task(session, project.id)
+        output = task.output_payload or {} if task else {}
+        state = output.get("remote_state") or {}
+        scene = next(
+            (
+                item
+                for item in state.get("scenes") or []
+                if str(item.get("scene_id")) == scene_id
+            ),
+            None,
+        )
+        asset = (state.get("assets") or {}).get(asset_id)
+        if not task or not scene or not asset or asset_id not in (
+            scene.get("asset_ids") or []
+        ):
+            raise AppError(
+                code="REMOTE_ASSET_NOT_FOUND",
+                message="The selected generated keyframe is unavailable.",
+                status_code=404,
+            )
+        current_scene_version = int(scene.get("scene_version") or 1)
+        current_asset_version = int(asset.get("current_version") or 1)
+        if (
+            current_scene_version != expected_scene_version
+            or current_asset_version != expected_asset_version
+        ):
+            raise AppError(
+                code="REMOTE_ASSET_VERSION_CONFLICT",
+                message="The keyframe changed after it was loaded. Refresh and retry.",
+                status_code=409,
+                details={
+                    "current_scene_version": current_scene_version,
+                    "current_asset_version": current_asset_version,
+                },
+            )
+        job_id = str(output.get("job_id") or "")
+        try:
+            await self.video_client.revise_scene_asset(
+                job_id=job_id,
+                scene_id=scene_id,
+                asset_id=asset_id,
+                instruction=instruction,
+                expected_scene_version=expected_scene_version,
+                expected_asset_version=expected_asset_version,
+                idempotency_key=(
+                    f"{project.id}:revise:{scene_id}:{asset_id}:"
+                    f"v{expected_asset_version}:{_payload_hash({'i': instruction})[:12]}"
+                ),
+            )
+        except (httpx.HTTPError, RuntimeError, ValueError) as error:
+            raise self._provider_app_error(
+                "The generated keyframe revision could not be started.",
+                error,
+            ) from error
+        anchors = await self._latest_artifact(
+            session,
+            project.id,
+            ArtifactKind.STORYBOARD,
+            "provider_anchors",
+        )
+        if anchors:
+            anchors.state = ArtifactState.SUPERSEDED
+        task.status = "running"
+        task.output_payload = {
+            **output,
+            "status": "revising_keyframe",
+            "last_revision": {
+                "scene_id": scene_id,
+                "asset_id": asset_id,
+                "from_version": expected_asset_version,
+                "instruction": instruction,
+            },
+        }
+        before = ProductionStage(project.production_stage)
+        project.production_stage = ProductionStage.PREVIEW_GENERATION
+        project.status = ProjectStatus.GENERATING_MEDIA
+        profile = dict(project.production_profile or {})
+        profile["remote_anchor_review"] = False
+        project.production_profile = profile
+        self._record_event(
+            session,
+            project,
+            event_type="remote_keyframe_revision_requested",
+            from_stage=before,
+            to_stage=ProductionStage.PREVIEW_GENERATION,
+            payload={
+                "scene_id": scene_id,
+                "asset_id": asset_id,
+                "instruction": instruction,
+            },
+        )
+        await session.flush()
+        return await self.snapshot(session, project.id, owner_id)
+
+    async def retry(
+        self,
+        session: AsyncSession,
+        project_id: UUID,
+        owner_id: UUID,
+        *,
+        instruction: str | None = None,
+    ) -> CinematicProjectResponse:
+        project = await self._get_owned(session, project_id, owner_id)
+        task = await self._remote_video_task(session, project.id)
+        if task and task.status == "needs_attention":
+            output = task.output_payload or {}
+            state = output.get("remote_state") or {}
+            scenes = [
+                item
+                for item in state.get("scenes") or []
+                if item.get("status") == "needs_attention"
+            ]
+            if not scenes:
+                raise AppError(
+                    code="NO_RETRYABLE_SCENES",
+                    message="The provider did not report a retryable scene.",
+                    status_code=409,
+                )
+            for scene in scenes:
+                scene_id = str(scene["scene_id"])
+                try:
+                    await self.video_client.retry_scene_video(
+                        job_id=str(output["job_id"]),
+                        scene_id=scene_id,
+                        instruction=instruction,
+                        idempotency_key=(
+                            f"{project.id}:manual-retry:{scene_id}:"
+                            f"{len(scene.get('video_attempts') or []) + 1}"
+                        ),
+                    )
+                except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                    raise self._provider_app_error(
+                        f"The retry for {scene.get('title') or scene_id} failed.",
+                        error,
+                    ) from error
+            task.status = "running"
+            task.error = None
+            project.production_stage = ProductionStage.FINAL_GENERATION
+            project.status = ProjectStatus.GENERATING_MEDIA
+        elif task and task.status == "failed":
+            task.status = "superseded"
+            await self._submit_remote_video(
+                session,
+                project,
+                retry_token=str(task.id),
+            )
+            project.production_stage = ProductionStage.PREVIEW_GENERATION
+            project.status = ProjectStatus.GENERATING_MEDIA
+        else:
+            failed_characters = [
+                item
+                for item in await self._tasks_by_operation(
+                    session,
+                    project.id,
+                    "prepare_character_reference",
+                )
+                if item.status == "failed"
+            ]
+            if not failed_characters:
+                raise AppError(
+                    code="NO_RETRYABLE_PRODUCTION_STEP",
+                    message="There is no failed provider step to retry.",
+                    status_code=409,
+                )
+            self._require_service_resources("CHARACTER_SERVICE_TOKEN")
+            for failed in failed_characters:
+                character_id = str(
+                    (failed.input_payload or {}).get("character_id") or ""
+                )
+                character = await self._latest_artifact(
+                    session,
+                    project.id,
+                    ArtifactKind.CHARACTER,
+                    character_id,
+                )
+                media = await self._latest_media_asset(
+                    session,
+                    project.id,
+                    "character_sheet",
+                    character_id,
+                )
+                if character is None or media is None:
+                    continue
+                path = local_cinematic_renderer.resolve_asset(media.storage_key)
+                accepted = await self.asset_client.create_character_job(
+                    image=path.read_bytes(),
+                    mime_type=media.mime_type,
+                    idempotency_key=(
+                        f"{project.id}:character:{character_id}:retry:"
+                        f"{failed.id}"
+                    ),
+                )
+                retry_task = self._new_task(
+                    project,
+                    stage=ProductionStage.WORLD_REVIEW,
+                    operation="prepare_character_reference",
+                    provider="character_service",
+                    purpose=GenerationPurpose.KEYFRAME,
+                    input_payload={
+                        "character_id": character_id,
+                        "retry_of": str(failed.id),
+                    },
+                )
+                retry_task.status = "running"
+                retry_task.output_payload = {
+                    "job_id": accepted.job_id,
+                    "status": accepted.status,
+                }
+                session.add(retry_task)
+                failed.status = "superseded"
+            project.production_stage = ProductionStage.WORLD_REVIEW
+            project.status = ProjectStatus.AWAITING_HUMAN_REVIEW
+        self._record_event(
+            session,
+            project,
+            event_type="production_retry_requested",
+            from_stage=ProductionStage.NEEDS_ATTENTION,
+            to_stage=ProductionStage(project.production_stage),
+            payload={"instruction": instruction},
+        )
+        await self._advance_autopilot_until_blocked(session, project)
+        await session.flush()
+        return await self.snapshot(session, project.id, owner_id)
+
+    @staticmethod
+    def _deterministic_revision(
+        kind: ArtifactKind,
+        current: Any,
+        instruction: str,
+    ) -> Any:
+        value = current.model_copy(deep=True)
+        direction = instruction.strip()
+        if kind == ArtifactKind.CREATIVE_BRIEF:
+            value.logline = f"{value.logline} Creative adjustment: {direction}"
+        elif kind == ArtifactKind.SCRIPT:
+            value.beats[0].action = (
+                f"{value.beats[0].action} Direction: {direction}"
+            )
+        elif kind == ArtifactKind.CHARACTER:
+            value.identity_description = (
+                f"{value.identity_description} Revised design direction: {direction}"
+            )
+        elif kind == ArtifactKind.LOCATION:
+            value.geography = f"{value.geography} Revised set direction: {direction}"
+        elif kind == ArtifactKind.PROP:
+            value.story_function = (
+                f"{value.story_function} Revised object direction: {direction}"
+            )
+        elif kind == ArtifactKind.VISUAL_BIBLE:
+            value.camera_grammar.append(direction)
+        elif kind == ArtifactKind.VOICE:
+            value.description = f"{value.description} {direction}"
+        elif kind == ArtifactKind.SHOT:
+            value.prompt = (
+                f"{value.prompt}\n\nREQUESTED REVISION: {direction}"
+            )
+            value.must.append(direction)
+        return value
+
+    async def _regenerate_world_reference(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+        *,
+        kind: ArtifactKind,
+        model: Any,
+        revision: int,
+    ) -> None:
+        bible = VisualBible.model_validate(
+            await self._artifact_payload(
+                session,
+                project.id,
+                ArtifactKind.VISUAL_BIBLE,
+            )
+        )
+        if self.settings.cinematic_media_mode == "local":
+            asset_types = (
+                ["character_portrait", "character_sheet"]
+                if kind == ArtifactKind.CHARACTER
+                else ["location_plate"]
+                if kind == ArtifactKind.LOCATION
+                else ["prop_reference"]
+            )
+            for index, asset_type in enumerate(asset_types):
+                path, metadata = await asyncio.to_thread(
+                    local_cinematic_renderer.render_still,
+                    project_id=project.id,
+                    entity_id=(
+                        f"{model.entity_id}-{asset_type}-v{revision}"
+                    ),
+                    color=local_cinematic_renderer.palette[
+                        (revision + index) % len(local_cinematic_renderer.palette)
+                    ],
+                )
+                await self._record_media_asset(
+                    session,
+                    project,
+                    asset_type=asset_type,
+                    entity_id=model.entity_id,
+                    path=path,
+                    mime_type="image/png",
+                    metadata={
+                        **metadata,
+                        "mode": "local_reference_slate",
+                        "revision": revision,
+                        "not_for_publication": True,
+                    },
+                )
+            self._assign_world_urls(project.id, kind, model)
+            return
+
+        self._require_service_resources(
+            "MEDIA_SERVICE_TOKEN",
+            "CINEMATIC_WORKER_PROXY_TOKEN",
+        )
+        if kind == ArtifactKind.CHARACTER:
+            portrait = await self.asset_client.generate_image(
+                prompt=self._character_image_prompt(model, bible)
+            )
+            sheet = await self.asset_client.generate_image(
+                prompt=self._character_sheet_prompt(model),
+                references=[(portrait.content, portrait.mime_type)],
+            )
+            generated = [
+                ("character_portrait", portrait),
+                ("character_sheet", sheet),
+            ]
+        elif kind == ArtifactKind.LOCATION:
+            generated = [
+                (
+                    "location_plate",
+                    await self.asset_client.generate_image(
+                        prompt=self._location_image_prompt(model, bible)
+                    ),
+                )
+            ]
+        else:
+            generated = [
+                (
+                    "prop_reference",
+                    await self.asset_client.generate_image(
+                        prompt=self._prop_image_prompt(model, bible)
+                    ),
+                )
+            ]
+        for asset_type, image in generated:
+            path, metadata = await asyncio.to_thread(
+                local_cinematic_renderer.write_asset,
+                project_id=project.id,
+                category="world",
+                name=f"{model.entity_id}-{asset_type}-v{revision}",
+                suffix=".png",
+                content=image.content,
+            )
+            await self._record_media_asset(
+                session,
+                project,
+                asset_type=asset_type,
+                entity_id=model.entity_id,
+                path=path,
+                mime_type=image.mime_type,
+                metadata={
+                    **metadata,
+                    "provider": "gpt_image_2",
+                    "model": image.model,
+                    "request_id": image.request_id,
+                    "usage": image.usage,
+                    "revision": revision,
+                },
+            )
+        if kind == ArtifactKind.CHARACTER:
+            self._require_service_resources("CHARACTER_SERVICE_TOKEN")
+            sheet_image = generated[-1][1]
+            character_job = await self.asset_client.create_character_job(
+                image=sheet_image.content,
+                mime_type=sheet_image.mime_type,
+                idempotency_key=(
+                    f"{project.id}:character:{model.entity_id}:v{revision}"
+                ),
+            )
+            task = self._new_task(
+                project,
+                stage=ProductionStage.WORLD_REVIEW,
+                operation="prepare_character_reference",
+                provider="character_service",
+                purpose=GenerationPurpose.KEYFRAME,
+                input_payload={
+                    "character_id": model.entity_id,
+                    "sheet_sha256": hashlib.sha256(
+                        sheet_image.content
+                    ).hexdigest(),
+                    "revision": revision,
+                },
+            )
+            task.status = "running"
+            task.output_payload = {
+                "job_id": character_job.job_id,
+                "status": character_job.status,
+            }
+            session.add(task)
+            model.provider_job_id = character_job.job_id
+            model.reference_status = "generated"
+            model.angle_grid_url = None
+        self._assign_world_urls(project.id, kind, model)
+
+    def _assign_world_urls(
+        self,
+        project_id: UUID,
+        kind: ArtifactKind,
+        model: Any,
+    ) -> None:
+        if kind == ArtifactKind.CHARACTER:
+            model.preview_url = self._world_asset_url(
+                project_id, "character_portrait", model.entity_id
+            )
+            model.character_sheet_url = self._world_asset_url(
+                project_id, "character_sheet", model.entity_id
+            )
+        elif kind == ArtifactKind.LOCATION:
+            model.preview_url = self._world_asset_url(
+                project_id, "location_plate", model.entity_id
+            )
+        else:
+            model.preview_url = self._world_asset_url(
+                project_id, "prop_reference", model.entity_id
+            )
+            model.sheet_url = model.preview_url
+
+    async def _refresh_storyboard_artifact(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+    ) -> None:
+        shots = [
+            item
+            for item in await self._latest_artifacts(session, project.id)
+            if ArtifactKind(item.kind) == ArtifactKind.SHOT
+        ]
+        shots.sort(key=lambda item: int((item.payload or {}).get("sequence") or 0))
+        current = await self._latest_artifact(
+            session,
+            project.id,
+            ArtifactKind.STORYBOARD,
+            "project",
+        )
+        if current:
+            current.state = ArtifactState.SUPERSEDED
+        payload = {
+            **((current.payload or {}) if current else {}),
+            "shot_ids": [item.entity_id for item in shots],
+            "shot_versions": [
+                {
+                    "shot_id": item.entity_id,
+                    "revision": item.revision,
+                    "sha256": item.content_hash,
+                }
+                for item in shots
+            ],
+        }
+        await self._create_artifact(
+            session,
+            project.id,
+            ArtifactKind.STORYBOARD,
+            "project",
+            payload,
+            parent_revision_id=current.id if current else None,
+            created_by="shot_compiler_revision",
+        )
+
+    async def _invalidate_remote_video(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+    ) -> None:
+        task = await self._remote_video_task(session, project.id)
+        if task and task.status != "superseded":
+            task.status = "superseded"
+        profile = dict(project.production_profile or {})
+        profile["remote_anchor_review"] = False
+        project.production_profile = profile
 
     async def master_path(
         self,
@@ -531,6 +1124,20 @@ class CinematicProductionService:
                 status_code=409,
                 details={"missing_artifact_kinds": missing},
             )
+        locations = [
+            LocationSpec.model_validate(item.payload)
+            for item in by_kind[ArtifactKind.LOCATION]
+        ]
+        props = [
+            PropSpec.model_validate(item.payload)
+            for item in by_kind.get(ArtifactKind.PROP, [])
+        ]
+        reference_assets = await self._provider_reference_assets(
+            session,
+            project.id,
+            locations=locations,
+            props=props,
+        )
         return cinematic_video_service_compiler.compile(
             project_id=project.id,
             title=project.title,
@@ -541,9 +1148,9 @@ class CinematicProductionService:
                 CharacterSpec.model_validate(item.payload)
                 for item in by_kind[ArtifactKind.CHARACTER]
             ],
-            location=LocationSpec.model_validate(
-                by_kind[ArtifactKind.LOCATION][0].payload
-            ),
+            locations=locations,
+            props=props,
+            reference_assets=reference_assets,
             visual_bible=VisualBible.model_validate(
                 by_kind[ArtifactKind.VISUAL_BIBLE][0].payload
             ),
@@ -552,6 +1159,51 @@ class CinematicProductionService:
                 for item in by_kind[ArtifactKind.SHOT]
             ],
         )
+
+    async def _provider_reference_assets(
+        self,
+        session: AsyncSession,
+        project_id: UUID,
+        *,
+        locations: list[LocationSpec],
+        props: list[PropSpec],
+    ) -> list[dict[str, Any]]:
+        references: list[dict[str, Any]] = []
+        specs = [
+            *[
+                ("location", "location_plate", item.entity_id, item.name)
+                for item in locations
+            ],
+            *[
+                ("prop", "prop_reference", item.entity_id, item.name)
+                for item in props
+            ],
+        ]
+        for kind, asset_type, entity_id, name in specs:
+            media = await self._latest_media_asset(
+                session,
+                project_id,
+                asset_type,
+                entity_id,
+            )
+            if media is None:
+                continue
+            try:
+                path = local_cinematic_renderer.resolve_asset(media.storage_key)
+                content = path.read_bytes()
+            except (FileNotFoundError, OSError):
+                continue
+            references.append(
+                {
+                    "entity_id": entity_id,
+                    "name": name,
+                    "kind": kind,
+                    "mime_type": media.mime_type,
+                    "sha256": hashlib.sha256(content).hexdigest(),
+                    "data_base64": base64.b64encode(content).decode("ascii"),
+                }
+            )
+        return references
 
     async def sync(
         self,
@@ -563,8 +1215,58 @@ class CinematicProductionService:
         if self.settings.cinematic_media_mode == "services":
             await self._sync_character_reference(session, project)
             await self._sync_remote_video(session, project)
+        await self._advance_autopilot_until_blocked(session, project)
         await session.flush()
         return await self.snapshot(session, project.id, owner_id)
+
+    async def _advance_autopilot_until_blocked(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+    ) -> None:
+        profile = project.production_profile or {}
+        if profile.get("autopilot_mode") != AutopilotMode.AUTOPILOT:
+            return
+        for _ in range(12):
+            stage = ProductionStage(project.production_stage)
+            gate = STAGE_GATE.get(stage)
+            if gate is None:
+                return
+            try:
+                await self._ensure_gate_ready(session, project, gate)
+            except AppError as error:
+                if error.status_code in {409, 425}:
+                    return
+                raise
+            artifacts = [
+                item
+                for item in await self._latest_artifacts(session, project.id)
+                if ArtifactKind(item.kind) in GATE_KINDS[gate]
+            ]
+            if not artifacts:
+                return
+            for artifact in artifacts:
+                artifact.state = ArtifactState.APPROVED
+                session.add(
+                    ProductionApprovalORM(
+                        project_id=project.id,
+                        gate=gate,
+                        artifact_id=artifact.id,
+                        artifact_hash=artifact.content_hash,
+                        decision=ApprovalDecision.APPROVED,
+                        notes=(
+                            "Autopilot approval after deterministic readiness and "
+                            "version checks."
+                        ),
+                        decided_by=project.owner_id,
+                    )
+                )
+            await self._advance_after_gate(session, project, gate)
+        raise AppError(
+            code="AUTOPILOT_LOOP_GUARD",
+            message="Autopilot exceeded the maximum number of stage transitions.",
+            status_code=500,
+        )
 
     async def asset_path(
         self,
@@ -697,7 +1399,10 @@ class CinematicProductionService:
                     )
                     target = ProductionStage.FINAL_GENERATION
                     project.status = ProjectStatus.GENERATING_MEDIA
-                elif remote_task is None:
+                elif remote_task is None or remote_task.status in {
+                    "failed",
+                    "superseded",
+                }:
                     await self._submit_remote_video(session, project)
                     target = ProductionStage.PREVIEW_GENERATION
                     project.status = ProjectStatus.GENERATING_MEDIA
@@ -755,12 +1460,19 @@ class CinematicProductionService:
         world = world_draft.value
         metadata = world_draft.metadata()
         await self._prepare_world_media(session, project, world)
-        for kind, entity_id, model in (
-            (ArtifactKind.CHARACTER, world.character.entity_id, world.character),
-            (ArtifactKind.LOCATION, world.location.entity_id, world.location),
-            (ArtifactKind.PROP, world.prop.entity_id, world.prop),
+        artifacts: list[tuple[ArtifactKind, str, Any]] = [
+            *[
+                (ArtifactKind.CHARACTER, item.entity_id, item)
+                for item in world.characters
+            ],
+            *[
+                (ArtifactKind.LOCATION, item.entity_id, item)
+                for item in world.locations
+            ],
+            *[(ArtifactKind.PROP, item.entity_id, item) for item in world.props],
             (ArtifactKind.VISUAL_BIBLE, "project", world.visual_bible),
-        ):
+        ]
+        for kind, entity_id, model in artifacts:
             payload = model.model_dump(mode="json")
             payload["generation_metadata"] = metadata
             await self._create_artifact(
@@ -779,18 +1491,29 @@ class CinematicProductionService:
         world: WorldDraft,
     ) -> None:
         if self.settings.cinematic_media_mode == "local":
-            for index, (asset_type, entity_id) in enumerate(
-                (
-                    ("character_portrait", world.character.entity_id),
-                    ("location_plate", world.location.entity_id),
-                    ("prop_reference", world.prop.entity_id),
-                )
-            ):
+            local_assets: list[tuple[str, str]] = [
+                *[
+                    (asset_type, character.entity_id)
+                    for character in world.characters
+                    for asset_type in ("character_portrait", "character_sheet")
+                ],
+                *[
+                    ("location_plate", location.entity_id)
+                    for location in world.locations
+                ],
+                *[
+                    ("prop_reference", prop.entity_id)
+                    for prop in world.props
+                ],
+            ]
+            for index, (asset_type, entity_id) in enumerate(local_assets):
                 path, metadata = await asyncio.to_thread(
                     local_cinematic_renderer.render_still,
                     project_id=project.id,
-                    entity_id=entity_id,
-                    color=local_cinematic_renderer.palette[index],
+                    entity_id=f"{entity_id}-{asset_type}-v1",
+                    color=local_cinematic_renderer.palette[
+                        index % len(local_cinematic_renderer.palette)
+                    ],
                 )
                 await self._record_media_asset(
                     session,
@@ -805,22 +1528,31 @@ class CinematicProductionService:
                         "not_for_publication": True,
                     },
                 )
-            world.character.reference_status = "generated"
-            world.character.preview_url = self._world_asset_url(
-                project.id,
-                "character_portrait",
-                world.character.entity_id,
-            )
-            world.location.preview_url = self._world_asset_url(
-                project.id,
-                "location_plate",
-                world.location.entity_id,
-            )
-            world.prop.preview_url = self._world_asset_url(
-                project.id,
-                "prop_reference",
-                world.prop.entity_id,
-            )
+            for character in world.characters:
+                character.reference_status = "generated"
+                character.preview_url = self._world_asset_url(
+                    project.id,
+                    "character_portrait",
+                    character.entity_id,
+                )
+                character.character_sheet_url = self._world_asset_url(
+                    project.id,
+                    "character_sheet",
+                    character.entity_id,
+                )
+            for location in world.locations:
+                location.preview_url = self._world_asset_url(
+                    project.id,
+                    "location_plate",
+                    location.entity_id,
+                )
+            for prop in world.props:
+                prop.preview_url = self._world_asset_url(
+                    project.id,
+                    "prop_reference",
+                    prop.entity_id,
+                )
+                prop.sheet_url = prop.preview_url
             return
 
         self._require_service_resources(
@@ -828,44 +1560,112 @@ class CinematicProductionService:
             "CINEMATIC_WORKER_PROXY_TOKEN",
             "CHARACTER_SERVICE_TOKEN",
         )
-        character_prompt = self._character_image_prompt(
-            world.character,
-            world.visual_bible,
-        )
-        location_prompt = self._location_image_prompt(
-            world.location,
-            world.visual_bible,
-        )
-        prop_prompt = self._prop_image_prompt(
-            world.prop,
-            world.visual_bible,
-        )
+        first_pass: list[tuple[str, Any, str]] = [
+            *[
+                (
+                    "character_portrait",
+                    character,
+                    self._character_image_prompt(character, world.visual_bible),
+                )
+                for character in world.characters
+            ],
+            *[
+                (
+                    "location_plate",
+                    location,
+                    self._location_image_prompt(location, world.visual_bible),
+                )
+                for location in world.locations
+            ],
+            *[
+                (
+                    "prop_reference",
+                    prop,
+                    self._prop_image_prompt(prop, world.visual_bible),
+                )
+                for prop in world.props
+            ],
+        ]
+        image_slots = asyncio.Semaphore(4)
+
+        async def generate_image(
+            *,
+            prompt: str,
+            references: list[tuple[bytes, str]] | None = None,
+        ) -> Any:
+            async with image_slots:
+                return await self.asset_client.generate_image(
+                    prompt=prompt,
+                    references=references,
+                )
+
         try:
-            character_image, location_image, prop_image = await asyncio.gather(
-                self.asset_client.generate_image(prompt=character_prompt),
-                self.asset_client.generate_image(prompt=location_prompt),
-                self.asset_client.generate_image(prompt=prop_prompt),
+            first_images = await asyncio.gather(
+                *[
+                    generate_image(prompt=prompt)
+                    for _, _, prompt in first_pass
+                ]
             )
         except (httpx.HTTPError, RuntimeError, ValueError) as error:
             raise self._provider_app_error(
                 "The cinematic world references could not be generated.",
                 error,
             ) from error
-        generated = (
-            (
-                "character_portrait",
-                world.character.entity_id,
-                character_image,
-            ),
-            ("location_plate", world.location.entity_id, location_image),
-            ("prop_reference", world.prop.entity_id, prop_image),
-        )
+
+        portraits = {
+            model.entity_id: image
+            for (asset_type, model, _), image in zip(
+                first_pass,
+                first_images,
+                strict=True,
+            )
+            if asset_type == "character_portrait"
+        }
+        try:
+            character_sheets = await asyncio.gather(
+                *[
+                    generate_image(
+                        prompt=self._character_sheet_prompt(character),
+                        references=[
+                            (
+                                portraits[character.entity_id].content,
+                                portraits[character.entity_id].mime_type,
+                            )
+                        ],
+                    )
+                    for character in world.characters
+                ]
+            )
+        except (httpx.HTTPError, RuntimeError, ValueError) as error:
+            raise self._provider_app_error(
+                "The face-locked character sheets could not be generated.",
+                error,
+            ) from error
+
+        generated: list[tuple[str, str, Any]] = [
+            *[
+                (asset_type, model.entity_id, image)
+                for (asset_type, model, _), image in zip(
+                    first_pass,
+                    first_images,
+                    strict=True,
+                )
+            ],
+            *[
+                ("character_sheet", character.entity_id, image)
+                for character, image in zip(
+                    world.characters,
+                    character_sheets,
+                    strict=True,
+                )
+            ],
+        ]
         for asset_type, entity_id, image in generated:
             path, metadata = await asyncio.to_thread(
                 local_cinematic_renderer.write_asset,
                 project_id=project.id,
                 category="world",
-                name=entity_id,
+                name=f"{entity_id}-{asset_type}-v1",
                 suffix=".png",
                 content=image.content,
             )
@@ -885,55 +1685,70 @@ class CinematicProductionService:
                 },
             )
 
-        try:
-            character_job = await self.asset_client.create_character_job(
-                image=character_image.content,
-                mime_type=character_image.mime_type,
-                idempotency_key=(
-                    f"{project.id}:character:{world.character.entity_id}:v1"
-                ),
+        for character, sheet in zip(
+            world.characters,
+            character_sheets,
+            strict=True,
+        ):
+            try:
+                character_job = await self.asset_client.create_character_job(
+                    image=sheet.content,
+                    mime_type=sheet.mime_type,
+                    idempotency_key=(
+                        f"{project.id}:character:{character.entity_id}:v1"
+                    ),
+                )
+            except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                raise self._provider_app_error(
+                    f"The multi-angle reference for {character.name} could not start.",
+                    error,
+                ) from error
+            task = self._new_task(
+                project,
+                stage=ProductionStage.WORLD_REVIEW,
+                operation="prepare_character_reference",
+                provider="character_service",
+                purpose=GenerationPurpose.KEYFRAME,
+                input_payload={
+                    "character_id": character.entity_id,
+                    "portrait_sha256": hashlib.sha256(
+                        portraits[character.entity_id].content
+                    ).hexdigest(),
+                    "sheet_sha256": hashlib.sha256(sheet.content).hexdigest(),
+                    "revision": 1,
+                },
             )
-        except (httpx.HTTPError, RuntimeError, ValueError) as error:
-            raise self._provider_app_error(
-                "The multi-angle character reference could not be started.",
-                error,
-            ) from error
-        task = self._new_task(
-            project,
-            stage=ProductionStage.WORLD_REVIEW,
-            operation="prepare_character_reference",
-            provider="character_service",
-            purpose=GenerationPurpose.KEYFRAME,
-            input_payload={
-                "character_id": world.character.entity_id,
-                "portrait_sha256": hashlib.sha256(
-                    character_image.content
-                ).hexdigest(),
-            },
-        )
-        task.status = "running"
-        task.output_payload = {
-            "job_id": character_job.job_id,
-            "status": character_job.status,
-        }
-        session.add(task)
-        world.character.provider_job_id = character_job.job_id
-        world.character.reference_status = "generated"
-        world.character.preview_url = self._world_asset_url(
-            project.id,
-            "character_portrait",
-            world.character.entity_id,
-        )
-        world.location.preview_url = self._world_asset_url(
-            project.id,
-            "location_plate",
-            world.location.entity_id,
-        )
-        world.prop.preview_url = self._world_asset_url(
-            project.id,
-            "prop_reference",
-            world.prop.entity_id,
-        )
+            task.status = "running"
+            task.output_payload = {
+                "job_id": character_job.job_id,
+                "status": character_job.status,
+            }
+            session.add(task)
+            character.provider_job_id = character_job.job_id
+            character.reference_status = "generated"
+            character.preview_url = self._world_asset_url(
+                project.id,
+                "character_portrait",
+                character.entity_id,
+            )
+            character.character_sheet_url = self._world_asset_url(
+                project.id,
+                "character_sheet",
+                character.entity_id,
+            )
+        for location in world.locations:
+            location.preview_url = self._world_asset_url(
+                project.id,
+                "location_plate",
+                location.entity_id,
+            )
+        for prop in world.props:
+            prop.preview_url = self._world_asset_url(
+                project.id,
+                "prop_reference",
+                prop.entity_id,
+            )
+            prop.sheet_url = prop.preview_url
 
     @staticmethod
     def _draft_world() -> WorldDraft:
@@ -1009,9 +1824,9 @@ class CinematicProductionService:
             ],
         )
         return WorldDraft(
-            character=character,
-            location=location,
-            prop=prop,
+            characters=[character],
+            locations=[location],
+            props=[prop],
             visual_bible=visual,
         )
 
@@ -1056,39 +1871,99 @@ class CinematicProductionService:
         project: ProjectORM,
         gate: ApprovalGate,
     ) -> None:
-        if (
-            self.settings.cinematic_media_mode != "services"
-            or gate != ApprovalGate.WORLD
-        ):
-            return
-        await self._sync_character_reference(session, project)
-        task = await self._latest_task(
-            session,
-            project.id,
-            "prepare_character_reference",
-        )
-        if not task or task.status != "completed":
-            raise AppError(
-                code="CHARACTER_REFERENCE_NOT_READY",
-                message=(
-                    "The multi-angle character reference is still being prepared. "
-                    "Orpheus will refresh it automatically."
-                ),
-                status_code=409,
-                details={"task_status": task.status if task else "missing"},
+        if gate == ApprovalGate.FINAL_CUT:
+            delivery = await self._latest_artifact(
+                session,
+                project.id,
+                ArtifactKind.DELIVERY,
+                "project",
             )
+            if delivery is None:
+                raise AppError(
+                    code="FINAL_CUT_NOT_READY",
+                    message="The conformed delivery master is not ready.",
+                    status_code=409,
+                )
+            return
+        if self.settings.cinematic_media_mode != "services":
+            return
+        if gate == ApprovalGate.WORLD:
+            await self._sync_character_reference(session, project)
+            tasks = await self._tasks_by_operation(
+                session,
+                project.id,
+                "prepare_character_reference",
+            )
+            character_count = len(
+                [
+                    item
+                    for item in await self._latest_artifacts(session, project.id)
+                    if ArtifactKind(item.kind) == ArtifactKind.CHARACTER
+                ]
+            )
+            completed = [task for task in tasks if task.status == "completed"]
+            if character_count == 0 or len(completed) < character_count:
+                raise AppError(
+                    code="CHARACTER_REFERENCE_NOT_READY",
+                    message=(
+                        "One or more multi-angle character references are still "
+                        "being prepared. Orpheus will refresh them automatically."
+                    ),
+                    status_code=409,
+                    details={
+                        "characters_total": character_count,
+                        "characters_ready": len(completed),
+                        "task_statuses": [task.status for task in tasks],
+                    },
+                )
+            return
+        if gate == ApprovalGate.STORYBOARD and (
+            project.production_profile or {}
+        ).get("remote_anchor_review"):
+            task = await self._remote_video_task(session, project.id)
+            state = (task.output_payload or {}).get("remote_state") if task else {}
+            scenes = (state or {}).get("scenes") or []
+            assets = (state or {}).get("assets") or {}
+            invalid = [
+                str(scene.get("scene_id"))
+                for scene in scenes
+                if scene.get("status") == "awaiting_approval"
+                and (
+                    not scene.get("asset_ids")
+                    or any(
+                        not (assets.get(asset_id) or {}).get("versions")
+                        for asset_id in scene.get("asset_ids") or []
+                    )
+                )
+            ]
+            if not task or task.status != "awaiting_approval" or not scenes or invalid:
+                raise AppError(
+                    code="REMOTE_ANCHORS_NOT_READY",
+                    message="Generated keyframes are not ready for exact-version approval.",
+                    status_code=409,
+                    details={"invalid_scenes": invalid},
+                )
 
     async def _sync_character_reference(
         self,
         session: AsyncSession,
         project: ProjectORM,
     ) -> None:
-        task = await self._latest_task(
+        tasks = await self._tasks_by_operation(
             session,
             project.id,
             "prepare_character_reference",
         )
-        if not task or task.status in {"completed", "failed"}:
+        for task in tasks:
+            await self._sync_character_reference_task(session, project, task)
+
+    async def _sync_character_reference_task(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+        task: ProductionTaskORM,
+    ) -> None:
+        if not task or task.status in {"completed", "failed", "superseded"}:
             return
         job_id = str((task.output_payload or {}).get("job_id") or "")
         if not job_id:
@@ -1206,13 +2081,6 @@ class CinematicProductionService:
         profile = project.production_profile or {}
         if profile.get("narration_mode") == "silent":
             return
-        existing = await self._latest_task(
-            session,
-            project.id,
-            "render_cinematic_audio",
-        )
-        if existing and existing.status == "completed":
-            return
         self._require_service_resources("AUDIO_SERVICE_TOKEN")
         script = CinematicScript.model_validate(
             await self._artifact_payload(
@@ -1221,7 +2089,27 @@ class CinematicProductionService:
                 ArtifactKind.SCRIPT,
             )
         )
-        audio_script = self._compile_audio_script(script)
+        voices = [
+            VoiceProfile.model_validate(item.payload)
+            for item in await self._latest_artifacts(session, project.id)
+            if ArtifactKind(item.kind) == ArtifactKind.VOICE
+        ]
+        audio_script = self._compile_audio_script(script, voices)
+        request_sha256 = hashlib.sha256(
+            audio_script.encode("utf-8")
+        ).hexdigest()
+        existing = await self._latest_task(
+            session,
+            project.id,
+            "render_cinematic_audio",
+        )
+        if (
+            existing
+            and existing.status == "completed"
+            and (existing.input_payload or {}).get("request_sha256")
+            == request_sha256
+        ):
+            return
         task = self._new_task(
             project,
             stage=ProductionStage.VOICE_REVIEW,
@@ -1229,9 +2117,7 @@ class CinematicProductionService:
             provider="elevenlabs",
             purpose=GenerationPurpose.FINAL,
             input_payload={
-                "script_sha256": hashlib.sha256(
-                    audio_script.encode("utf-8")
-                ).hexdigest(),
+                "request_sha256": request_sha256,
                 "music": True,
             },
         )
@@ -1353,6 +2239,8 @@ class CinematicProductionService:
         self,
         session: AsyncSession,
         project: ProjectORM,
+        *,
+        retry_token: str | None = None,
     ) -> None:
         self._require_service_resources("MEDIA_SERVICE_TOKEN")
         package = await self._compile_provider_package(session, project)
@@ -1376,7 +2264,10 @@ class CinematicProductionService:
                 status_code=409,
             )
         idempotency_key = (
-            f"{project.id}:remote-video:{storyboard.content_hash[:24]}"
+            f"{project.id}:remote-video:"
+            f"{_payload_hash(package.request)[:24]}:"
+            f"{storyboard.content_hash[:12]}"
+            f"{f':retry:{retry_token}' if retry_token else ''}"
         )
         task = self._new_task(
             project,
@@ -1385,7 +2276,20 @@ class CinematicProductionService:
             provider="orpheus_video_service",
             purpose=GenerationPurpose.FINAL,
             input_payload={
-                "package": package.request,
+                "package_sha256": _payload_hash(package.request),
+                "reference_assets": [
+                    {
+                        key: value
+                        for key, value in item.items()
+                        if key != "data_base64"
+                    }
+                    for item in (
+                        package.request.get("project", {}).get(
+                            "reference_assets",
+                            [],
+                        )
+                    )
+                ],
                 "trim_plan": [
                     item.model_dump(mode="json")
                     for item in package.trim_plan
@@ -1477,7 +2381,16 @@ class CinematicProductionService:
                     f"{project.id}:approve:{scene['scene_id']}:"
                     f"{scene.get('scene_version', 1)}"
                 ),
-                audio_version=scene.get("audio_version"),
+                audio_version=(
+                    int(
+                        (
+                            assets.get(scene.get("audio_asset_id")) or {}
+                        ).get("current_version")
+                        or 1
+                    )
+                    if scene.get("audio_asset_id")
+                    else None
+                ),
             )
         task.status = "running"
         task.output_payload = {
@@ -1497,6 +2410,52 @@ class CinematicProductionService:
         script = CinematicScript.model_validate(
             await self._artifact_payload(session, project.id, ArtifactKind.SCRIPT)
         )
+        latest = await self._latest_artifacts(session, project.id)
+        characters = sorted(
+            [
+                CharacterSpec.model_validate(item.payload)
+                for item in latest
+                if ArtifactKind(item.kind) == ArtifactKind.CHARACTER
+            ],
+            key=lambda item: item.entity_id,
+        )
+        locations = sorted(
+            [
+                LocationSpec.model_validate(item.payload)
+                for item in latest
+                if ArtifactKind(item.kind) == ArtifactKind.LOCATION
+            ],
+            key=lambda item: item.entity_id,
+        )
+        props = sorted(
+            [
+                PropSpec.model_validate(item.payload)
+                for item in latest
+                if ArtifactKind(item.kind) == ArtifactKind.PROP
+            ],
+            key=lambda item: item.entity_id,
+        )
+        voices = {
+            item.character_entity_id: item
+            for item in (
+                VoiceProfile.model_validate(artifact.payload)
+                for artifact in latest
+                if ArtifactKind(artifact.kind) == ArtifactKind.VOICE
+            )
+        }
+        bible = VisualBible.model_validate(
+            next(
+                item.payload
+                for item in latest
+                if ArtifactKind(item.kind) == ArtifactKind.VISUAL_BIBLE
+            )
+        )
+        if not characters or not locations:
+            raise AppError(
+                code="WORLD_LIBRARY_INCOMPLETE",
+                message="The storyboard needs at least one character and location.",
+                status_code=409,
+            )
         camera_patterns = [
             ("wide", "eye level", 35, "locked frame"),
             ("medium", "three-quarter", 50, "slow lateral track"),
@@ -1505,18 +2464,70 @@ class CinematicProductionService:
             ("close-up", "eye level", 85, "locked frame"),
         ]
         shots: list[ShotSpec] = []
-        previous = ["protagonist enters without the story token"]
+        previous = ["opening continuity state"]
+        prior_location = locations[0]
         for index, beat in enumerate(script.beats, start=1):
             size, angle, lens, movement = camera_patterns[
                 (index - 1) % len(camera_patterns)
             ]
+            beat_text = " ".join(
+                [
+                    beat.title,
+                    beat.action,
+                    beat.narration or "",
+                    *[
+                        " ".join(str(value) for value in turn.values())
+                        for turn in beat.dialogue
+                    ],
+                ]
+            ).lower()
+            requested_characters = {
+                value.lower() for value in beat.character_names
+            }
+            shot_characters = [
+                item
+                for item in characters
+                if item.name.lower() in requested_characters
+                or item.name.lower() in beat_text
+            ]
+            if not shot_characters:
+                shot_characters = [
+                    next(
+                        (
+                            item
+                            for item in characters
+                            if "protagonist" in item.narrative_role.lower()
+                        ),
+                        characters[0],
+                    )
+                ]
+            requested_location = (beat.location_name or "").lower()
+            shot_location = next(
+                (
+                    item
+                    for item in locations
+                    if item.name.lower() == requested_location
+                    or item.name.lower() in beat_text
+                ),
+                prior_location,
+            )
+            prior_location = shot_location
+            requested_props = {value.lower() for value in beat.prop_names}
+            shot_props = [
+                item
+                for item in props
+                if item.name.lower() in requested_props
+                or item.name.lower() in beat_text
+            ]
+            if not shot_props and len(props) == 1:
+                shot_props = props
             continuity_out = [
                 f"emotional state resolves to {beat.emotional_state}",
-                (
-                    "story token remains in right hand"
-                    if index < len(script.beats)
-                    else "story token is released"
-                ),
+                f"location remains {shot_location.name}",
+                *[
+                    f"{item.name} state remains {item.continuity_states[-1]}"
+                    for item in shot_props
+                ],
             ]
             shot = ShotSpec(
                 entity_id=f"shot_{index:03d}",
@@ -1525,9 +2536,9 @@ class CinematicProductionService:
                 title=beat.title,
                 story_function=beat.story_function,
                 duration_seconds=beat.duration_seconds,
-                character_ids=["char_protagonist"],
-                location_id="loc_primary",
-                prop_ids=["prop_story_token"],
+                character_ids=[item.entity_id for item in shot_characters],
+                location_id=shot_location.entity_id,
+                prop_ids=[item.entity_id for item in shot_props],
                 action_beats=[
                     ShotBeat(at_seconds=0.0, action=beat.action),
                     ShotBeat(
@@ -1543,19 +2554,30 @@ class CinematicProductionService:
                 continuity_in=previous,
                 continuity_out=continuity_out,
                 must=[
-                    "preserve the approved protagonist identity",
+                    "preserve every approved character identity",
                     "preserve location landmarks and screen direction",
                     "show exactly one primary action",
                 ],
                 may_vary=["micro-expression", "background atmospheric motion"],
                 must_not=[
-                    "no extra people",
+                    "no unlisted people",
                     "no wardrobe change",
                     "no prop hand swap",
                     "no internal cut",
                     "no text",
                 ],
-                prompt=self._compile_shot_prompt(beat, size, angle, lens, movement),
+                prompt=self._compile_shot_prompt(
+                    beat,
+                    size,
+                    angle,
+                    lens,
+                    movement,
+                    characters=shot_characters,
+                    location=shot_location,
+                    props=shot_props,
+                    voices=voices,
+                    bible=bible,
+                ),
             )
             previous = continuity_out
             shots.append(shot)
@@ -1595,7 +2617,7 @@ class CinematicProductionService:
         project: ProjectORM,
     ) -> None:
         task = await self._remote_video_task(session, project.id)
-        if not task or task.status in {"completed", "failed"}:
+        if not task or task.status in {"completed", "failed", "superseded"}:
             return
         output = task.output_payload or {}
         job_id = str(output.get("job_id") or "")
@@ -1634,7 +2656,36 @@ class CinematicProductionService:
             project.production_stage = ProductionStage.NEEDS_ATTENTION
             project.status = ProjectStatus.REVISION_REQUIRED
             return
+        if remote_status == "blocked_characters":
+            try:
+                await self.video_client.resume(
+                    job_id=job_id,
+                    idempotency_key=(
+                        f"{project.id}:resume-video:"
+                        f"{state.get('state_version') or 1}"
+                    ),
+                )
+            except (httpx.HTTPError, RuntimeError, ValueError) as error:
+                task.output_payload = {
+                    **(task.output_payload or {}),
+                    "last_resume_error": type(error).__name__,
+                }
+                return
+            task.status = "running"
+            project.production_stage = ProductionStage.PREVIEW_GENERATION
+            project.status = ProjectStatus.GENERATING_MEDIA
+            return
         if remote_status == "awaiting_scene_approval":
+            if await self._attach_remote_scene_audio(
+                session,
+                project,
+                task,
+                state,
+            ):
+                task.status = "running"
+                project.production_stage = ProductionStage.PREVIEW_GENERATION
+                project.status = ProjectStatus.GENERATING_MEDIA
+                return
             state_version = int(state.get("state_version") or 1)
             if output.get("anchor_state_version") != state_version:
                 current = await self._latest_artifact(
@@ -1692,6 +2743,121 @@ class CinematicProductionService:
             project.production_stage = ProductionStage.FINAL_GENERATION
         else:
             project.production_stage = ProductionStage.PREVIEW_GENERATION
+
+    async def _attach_remote_scene_audio(
+        self,
+        session: AsyncSession,
+        project: ProjectORM,
+        task: ProductionTaskORM,
+        state: dict[str, Any],
+    ) -> bool:
+        output = task.output_payload or {}
+        if output.get("remote_audio_attached") is True:
+            return False
+        audio_asset = await self._latest_media_asset(
+            session,
+            project.id,
+            "audio_master",
+            "project",
+        )
+        if audio_asset is None:
+            task.output_payload = {
+                **output,
+                "remote_audio_attached": True,
+                "remote_audio_status": "not_requested",
+            }
+            return False
+        try:
+            source_audio = local_cinematic_renderer.resolve_asset(
+                audio_asset.storage_key
+            )
+        except FileNotFoundError:
+            task.output_payload = {
+                **output,
+                "last_audio_attach_error": "Audio master is missing.",
+            }
+            return True
+        job_id = str(state.get("job_id") or output.get("job_id") or "")
+        trim_by_scene = {
+            str(item.get("shot_id")): item
+            for item in (task.input_payload or {}).get("trim_plan") or []
+        }
+        attached = set(output.get("remote_audio_scenes") or [])
+        editorial_start = 0.0
+        for scene in sorted(
+            state.get("scenes") or [],
+            key=lambda item: int(item.get("sequence_number") or 0),
+        ):
+            scene_id = str(scene.get("scene_id") or "")
+            trim = trim_by_scene.get(scene_id) or {}
+            source_duration = float(
+                trim.get("target_duration_seconds")
+                or trim.get("generated_duration_seconds")
+                or 0
+            )
+            target_duration = float(
+                trim.get("generated_duration_seconds") or source_duration
+            )
+            if not scene_id or source_duration <= 0 or target_duration <= 0:
+                editorial_start += max(0.0, source_duration)
+                continue
+            if scene_id not in attached:
+                try:
+                    segment_path, metadata = await asyncio.to_thread(
+                        local_cinematic_renderer.render_audio_segment,
+                        project_id=project.id,
+                        source_audio=source_audio,
+                        scene_id=scene_id,
+                        start_seconds=editorial_start,
+                        source_duration_seconds=source_duration,
+                        target_duration_seconds=target_duration,
+                    )
+                    segment = segment_path.read_bytes()
+                    await self.video_client.attach_scene_audio(
+                        job_id=job_id,
+                        scene_id=scene_id,
+                        audio=segment,
+                        mime_type="audio/wav",
+                        idempotency_key=(
+                            f"{project.id}:scene-audio:{scene_id}:"
+                            f"{metadata['sha256'][:16]}"
+                        ),
+                    )
+                    await self._record_media_asset(
+                        session,
+                        project,
+                        asset_type="scene_audio",
+                        entity_id=scene_id,
+                        path=segment_path,
+                        mime_type="audio/wav",
+                        metadata={
+                            **metadata,
+                            "provider_job_id": job_id,
+                            "provider_scene_id": scene_id,
+                        },
+                    )
+                    attached.add(scene_id)
+                except (
+                    httpx.HTTPError,
+                    OSError,
+                    RuntimeError,
+                    ValueError,
+                ) as error:
+                    task.output_payload = {
+                        **(task.output_payload or {}),
+                        "remote_audio_scenes": sorted(attached),
+                        "last_audio_attach_error": type(error).__name__,
+                    }
+                    return True
+            editorial_start += source_duration
+        task.output_payload = {
+            **(task.output_payload or {}),
+            "remote_audio_scenes": sorted(attached),
+            "remote_audio_attached": True,
+            "remote_audio_status": "attached",
+            "last_audio_attach_error": None,
+        }
+        return True
 
     async def _assemble_remote_delivery(
         self,
@@ -2158,6 +3324,26 @@ class CinematicProductionService:
         )
         return result.scalar_one_or_none()
 
+    async def _tasks_by_operation(
+        self,
+        session: AsyncSession,
+        project_id: UUID,
+        operation: str,
+    ) -> list[ProductionTaskORM]:
+        result = await session.execute(
+            select(ProductionTaskORM)
+            .where(
+                ProductionTaskORM.project_id == project_id,
+                ProductionTaskORM.operation == operation,
+            )
+            .order_by(ProductionTaskORM.created_at.desc())
+        )
+        latest_by_entity: dict[str, ProductionTaskORM] = {}
+        for task in result.scalars().all():
+            entity_id = str((task.input_payload or {}).get("character_id") or task.id)
+            latest_by_entity.setdefault(entity_id, task)
+        return list(latest_by_entity.values())
+
     async def _remote_video_task(
         self,
         session: AsyncSession,
@@ -2234,14 +3420,37 @@ class CinematicProductionService:
         bible: VisualBible,
     ) -> str:
         return (
-            "Create a production-ready fictional character identity portrait, "
-            "waist-up, neutral pose, direct readable face, 16:9 canvas. "
+            "Facial close-up identity lock for a fictional cinematic character, "
+            "16:9. Dead-on head and neck portrait; entire head and all hair inside "
+            "frame; hands and body below the neck not visible. Calm neutral "
+            "expression, mouth closed, looking straight into the lens. "
             f"Identity: {character.identity_description}. "
             f"Immutable traits: {'; '.join(character.immutable_traits)}. "
-            f"Wardrobe: {character.wardrobe_states[0]}. "
-            f"Medium: {bible.medium}. Palette: {', '.join(bible.palette)}. "
-            f"Lighting: {'; '.join(bible.lighting_grammar)}. "
-            "No text, watermark, duplicate person, celebrity likeness, or collage."
+            "Real skin texture and pores. Flat neutral grey studio background, soft "
+            "even shadow-free clinical light, 85mm portrait lens, photorealistic RAW "
+            "detail, zero retouching. This is a neutral identity asset, not a frame "
+            f"from the film. Medium: {bible.medium}. "
+            "No dramatic light, color grade, pose, text, watermark, duplicate person, "
+            "celebrity likeness, crop, or collage."
+        )
+
+    @staticmethod
+    def _character_sheet_prompt(character: CharacterSpec) -> str:
+        return (
+            "Use input image 1 only as the exact face and head identity reference. "
+            "Create a clean 16:9 studio character sheet. Left panel: a large copy of "
+            "the authoritative facial close-up. Right panel: full-body front and "
+            "back views side by side of the same person, head-to-toe, standing "
+            "straight in a relaxed neutral pose with arms at their sides. The face "
+            "and head match input image 1 exactly. "
+            f"Character: {character.identity_description}. "
+            f"Wardrobe and states: {'; '.join(character.wardrobe_states)}. "
+            f"Immutable traits: {'; '.join(character.immutable_traits)}. "
+            "Both bodies match in framing, scale, anatomy, wardrobe materials, and "
+            "even full-length clinical lighting. Plain solid neutral grey background, "
+            "35mm lens, vertical divider lines. No action pose, dramatic film light, "
+            "extra people, duplicate views beyond the requested panels, text, logos, "
+            "watermarks, or face drift."
         )
 
     @staticmethod
@@ -2251,29 +3460,45 @@ class CinematicProductionService:
     ) -> str:
         return (
             "Create a clean cinematic location reference plate with no people, "
-            "16:9, wide establishing composition, stable production geography. "
+            "16:9, photographed from a three-quarter establishing angle showing two "
+            "planes and clear depth into the space. Stable production geography. "
             f"Location: {location.name}. Geography: {location.geography}. "
             f"Landmarks: {'; '.join(location.landmarks)}. "
             f"Palette: {', '.join(location.palette or bible.palette)}. "
             f"Lighting: {'; '.join(location.lighting_states)}. "
+            "Foreground, midground, and background must all be present. Deep focus, "
+            "everything sharp, photorealistic RAW photograph quality. "
             "No text, watermark, signage, collage, or impossible architecture."
         )
 
     @staticmethod
     def _prop_image_prompt(prop: PropSpec, bible: VisualBible) -> str:
         return (
-            "Create a single hero-prop continuity reference on a simple dark "
-            "studio surface, centered, three-quarter product view, 16:9 canvas. "
+            "Create a clean 16:9 object reference sheet with three matched views side "
+            "by side: front, side, and directly behind. Display only the object on "
+            "invisible supports, with no person, mannequin, body, or hands. "
             f"Object: {prop.name}. Story function: {prop.story_function}. "
             f"Materials: {', '.join(prop.materials)}. "
             f"Continuity states: {'; '.join(prop.continuity_states)}. "
             f"Texture language: {', '.join(bible.texture)}. "
-            "Exactly one object. No hands, people, text, labels, or watermark."
+            "All three views matched in scale, framing, state, and even studio "
+            "lighting. Plain neutral grey background, 35mm lens, vertical divider "
+            "lines. No hands, people, mannequin, body, text, labels, or watermark."
         )
 
     @staticmethod
-    def _compile_audio_script(script: CinematicScript) -> str:
+    def _compile_audio_script(
+        script: CinematicScript,
+        voices: list[VoiceProfile] | None = None,
+    ) -> str:
         lines: list[str] = []
+        for voice in voices or []:
+            lines.append(
+                f"[VOICE — {voice.character_name}: {voice.description}; "
+                f"{'; '.join(voice.delivery_rules)}]"
+            )
+        if voices:
+            lines.append("")
         for beat in script.beats:
             lines.append(f"[SCENE {beat.sequence} — {beat.title}]")
             if beat.narration:
@@ -2537,7 +3762,10 @@ class CinematicProductionService:
             assumptions=[
                 "The cast is fictional unless the user supplies documented rights.",
                 "The first master is 16:9, 1080p, and 24 fps.",
-                "One protagonist, one primary world, and one hero prop anchor continuity.",
+                (
+                    "Every named on-screen character, distinct location, and recurring "
+                    "object will receive its own reusable continuity reference."
+                ),
             ],
         )
 
@@ -2579,6 +3807,9 @@ class CinematicProductionService:
                 emotional_state=emotion,
                 duration_seconds=duration,
                 narration=groups[index - 1][:280],
+                character_names=[brief.protagonist],
+                location_name="Primary Story World",
+                prop_names=["Story Token"],
             )
             for index, (title, story_function, emotion) in enumerate(functions, start=1)
         ]
@@ -2602,23 +3833,118 @@ class CinematicProductionService:
         angle: str,
         lens: int,
         movement: str,
+        *,
+        characters: list[CharacterSpec] | None = None,
+        location: LocationSpec | None = None,
+        props: list[PropSpec] | None = None,
+        voices: dict[str, VoiceProfile] | None = None,
+        bible: VisualBible | None = None,
     ) -> str:
+        characters = characters or []
+        props = props or []
+        voices = voices or {}
         settle = max(0.5, beat.duration_seconds * 0.65)
+        references: list[str] = []
+        for character in characters:
+            references.append(
+                f"@{_slug(character.name)} — Look ref. {character.name}, "
+                f"{character.identity_description} Immutable identity: "
+                f"{'; '.join(character.immutable_traits)}. Wardrobe: "
+                f"{character.wardrobe_states[0]}. Face and body per approved "
+                "reference. Appearance only."
+            )
+            voice = voices.get(character.entity_id)
+            if voice and any(
+                str(turn.get("speaker") or turn.get("character") or "").lower()
+                == character.name.lower()
+                for turn in beat.dialogue
+            ):
+                references.append(
+                    f"@voice_{_slug(character.name)} — Voice direction for "
+                    f"{character.name}: {voice.description} "
+                    f"{'; '.join(voice.delivery_rules)}. Voice only."
+                )
+        if location:
+            references.append(
+                f"@{_slug(location.name)} — Environment ref. {location.name}: "
+                f"{location.geography} Landmarks: {'; '.join(location.landmarks)}. "
+                "Environment only."
+            )
+        for prop in props:
+            references.append(
+                f"@{_slug(prop.name)} — Object ref. {prop.name}: "
+                f"{prop.story_function} Materials: {', '.join(prop.materials)}. "
+                "Object appearance only."
+            )
+        if not references:
+            references.extend(
+                [
+                    (
+                        "@protagonist — Approved character identity and wardrobe "
+                        "ref. Appearance only."
+                    ),
+                    (
+                        "@location — Approved environment plate and geography ref. "
+                        "Environment only."
+                    ),
+                    "@story_token — Approved recurring object ref. Object only.",
+                ]
+            )
+        spoken = [
+            f'{turn.get("speaker") or turn.get("character") or "Character"}: '
+            f'"{str(turn.get("text") or "").strip()}"'
+            for turn in beat.dialogue
+            if str(turn.get("text") or "").strip()
+        ]
+        if beat.narration:
+            spoken.append(f'Narration: "{beat.narration.strip()}"')
+        dialogue_direction = (
+            " Exact spoken words: " + " ".join(spoken) if spoken else ""
+        )
+        palette = ", ".join(
+            (location.palette if location and location.palette else [])
+            or (bible.palette if bible else ["warm natural skin", "earth tones"])
+        )
+        lighting = (
+            "; ".join(location.lighting_states)
+            if location
+            else "physically motivated practical light"
+        )
+        texture = ", ".join(bible.texture) if bible else "fine film grain"
+        character_names = ", ".join(item.name for item in characters) or "No people"
+        prop_names = ", ".join(item.name for item in props) or "no recurring prop"
+        continuity = [
+            *[item for character in characters for item in character.prohibited_drift],
+            *(location.prohibited_drift if location else []),
+        ]
         return (
-            "@protagonist = approved identity portrait plus approved body/wardrobe.\n"
-            "@location = approved primary-world plate and geography map.\n"
-            "@story_token = approved recurring hero prop.\n\n"
-            f"Scene context: {beat.story_function} {beat.action}\n\n"
-            "Technical look: grounded cinematic live action; deep blacks with "
-            "protected facial detail; subtle grain; motivated practical light.\n\n"
-            f"SHOT 01 — {beat.duration_seconds:.1f}s continuous {size}, {angle}, "
-            f"{lens}mm lens, {movement}.\n"
-            f"[0.0s] {beat.action}\n"
-            f"[{settle:.1f}s] The protagonist settles into {beat.emotional_state}; "
-            "hold the reaction through the cut point.\n\n"
-            "RULES: preserve identity, wardrobe, prop state, location landmarks, "
-            "and screen direction. Exactly one protagonist. No text, extra people, "
-            "internal cuts, prop hand swap, or unmotivated camera move."
+            "\n".join(references)
+            + "\n\n"
+            + f"Scene context: {beat.story_function}. {beat.action} "
+            + f"The emotional state moves toward {beat.emotional_state}. "
+            + f"Visible characters: {character_names}. Visible objects: {prop_names}."
+            + dialogue_direction
+            + "\n\n"
+            + f"Technical look: 16:9 cinematic live action, no lens flare. {texture}. "
+            + f"Color: {palette}. Lighting: {lighting}. "
+            + "One motivated camera idea; living eyes, breath, and restrained "
+            + "micro-reactions.\n\n"
+            + f"SHOT {beat.sequence:02d} / CUT 1 — "
+            + f"{beat.duration_seconds:.1f}s continuous {size}, {angle}; "
+            + f"camera geometry stated plainly, {lens}mm lens, {movement} from "
+            + f"frame one — [0.0s] {beat.action} "
+            + f"[{settle:.1f}s] Hold the reaction in {beat.emotional_state} on a "
+            + "stable, cuttable final frame."
+            + (f" Dialogue remains exactly: {' '.join(spoken)}" if spoken else "")
+            + "\n\n"
+            + "RULES: references control appearance only; do not recreate their "
+            + "layout. Preserve identity, wardrobe, object state, location landmarks, "
+            + "180-degree line, eye-lines, and screen direction. "
+            + (f"{'; '.join(continuity)}. " if continuity else "")
+            + "No text, logos, unlisted people, internal cuts, object hand swaps, "
+            + "identity blending, wardrobe drift, geometry drift, or unmotivated "
+            + "camera motion. Sound follows the exact dialogue and scene action; "
+            + "no invented speech."
         )
 
     @staticmethod

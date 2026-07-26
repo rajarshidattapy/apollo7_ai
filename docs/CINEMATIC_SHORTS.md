@@ -1,8 +1,11 @@
 # Cinematic Shorts
 
-Orpheus now has a supervised, story-to-master production path for 30–60 second
-cinematic shorts. The same domain objects and approval hashes drive both the
-free local validation renderer and the service-backed publication path.
+Orpheus has a story-to-master production path for 30–60 second cinematic
+shorts. A creator can either review the creative locks or choose **Make the full
+film** and let the same gates advance automatically after deterministic
+readiness, version, and checksum checks. The same domain objects and approval
+hashes drive both the free local validation renderer and the service-backed
+publication path.
 
 ## What is implemented
 
@@ -10,8 +13,8 @@ free local validation renderer and the service-backed publication path.
 | --- | --- | --- |
 | Idea | Normalized story and production profile | — |
 | Development | Logline, story spine, objective, obstacle, emotional change | Brief |
-| Screenplay | Five timed, filmable beats and continuity facts | Script |
-| World | Generated character portrait and angle grid, location plate, prop reference, visual bible | Cast & world |
+| Screenplay | Four–eight timed, filmable beats, exact dialogue, visible-entity lists, and continuity facts | Script |
+| World | A portrait and front/back sheet for every named character, a multi-angle identity grid for each cast member, a 3/4 plate for every location, a three-view sheet for every recurring object, and one visual bible | Cast & world |
 | Performance | Voice profile, generated narration/music mix, captions, rights state | Voices |
 | Direction | Typed shot specs, action timing, lenses, blocking, prompt rules | Storyboard |
 | Generation | Provider start/end keyframes, exact asset versions, final motion and critic scores | Generated keyframes |
@@ -29,17 +32,23 @@ AAC audio. It is for end-to-end workflow testing and is marked
 
 `CINEMATIC_MEDIA_MODE=services` executes the publication path:
 
-1. GPT Image generates the character identity, location, and hero-prop assets.
-2. The character service normalizes the identity and produces a multi-angle
-   grid. The cast/world gate cannot be approved until that job is complete.
+1. GPT Image generates a neutral 85 mm face lock for every character, then
+   uses it as a reference for the corresponding full-body front/back sheet.
+   It also generates every deep-focus 3/4 location plate and three-view object
+   sheet.
+2. The character service normalizes every approved sheet and produces a
+   multi-angle grid. The cast/world gate cannot be approved until every cast
+   job is complete.
 3. The audio service turns the approved script into a fictional-voice
    narration/music mix and SRT captions.
-4. The provider compiler submits the approved production package to the video
-   service.
+4. The provider compiler embeds checksum-verified location and object
+   references and submits the approved production package to the video service.
 5. Generated scene keyframes return to Orpheus for a second storyboard gate.
    Approval sends the exact asset version and SHA-256 for every scene.
-6. The video service generates and critiques motion, then assembles its
-   provider master.
+6. The approved audio mix is split into exact per-scene segments. The video
+   service generates and critiques motion against the approved character,
+   location, object, and boundary references, then assembles its provider
+   master. A failed scene can be retried without rerunning the film.
 7. Orpheus downloads that master, trims or pads it to the exact approved
    runtime, scales/pads it to 1920×1080 at 24 fps, preserves native sound at a
    lower level, mixes the approved narration/music track, and writes the final
@@ -54,7 +63,26 @@ The provider compiler translates approved Orpheus objects to the existing
 - records an editorial trim plan so a 45-second film does not drift to a
   provider-specific runtime;
 - carries identity, wardrobe, location, camera, negative, and continuity rules;
+- carries named character/location/object/voice references, exact dialogue,
+  explicit cuts, and positive color wording from the approved film objects;
+- sends approved location and object image bytes with SHA-256 verification so
+  the image worker actually sees the world library rather than prompt text
+  alone;
 - reports explicit blockers before provider spend.
+
+## Operating modes
+
+- **Review creative locks** (`supervised`): pauses for brief, script, cast/world,
+  voices, generated keyframes, and final-cut approval.
+- **Make the full film** (`autopilot`): uses the identical approval records and
+  content hashes, but records automated approvals as soon as each gate is
+  complete. A local run returns a completed downloadable master directly from
+  the create request. A service-backed run continues through the background
+  worker while external providers are active.
+
+Autopilot is not permission to approve incomplete provider work. It stops on
+missing assets, failed checks, exhausted retries, budget limits, or provider
+errors and exposes **Retry failed work** in the production room.
 
 The compiled request can be inspected at:
 
@@ -72,6 +100,8 @@ GET  /v1/cinematic/projects/{project_id}
 POST /v1/cinematic/projects/{project_id}/sync
 POST /v1/cinematic/projects/{project_id}/gates/{gate}
 POST /v1/cinematic/projects/{project_id}/artifacts/{artifact_id}/revisions
+POST /v1/cinematic/projects/{project_id}/provider-scenes/{scene_id}/assets/{asset_id}/revisions
+POST /v1/cinematic/projects/{project_id}/retry
 GET  /v1/cinematic/projects/{project_id}/provider-package
 GET  /v1/cinematic/projects/{project_id}/assets/{asset_type}/{entity_id}
 GET  /v1/cinematic/projects/{project_id}/provider-assets/{job_id}/{asset_id}
@@ -83,12 +113,11 @@ are appended as immutable candidates with a parent revision; an approved object
 is never overwritten.
 
 `POST .../sync` is an idempotent lifecycle tick. The production room calls it
-only while character or video jobs are active. It reconciles durable provider
-state, creates the generated-keyframe review artifact, and assembles a completed
-provider master. A production deployment can call the same endpoint-equivalent
-service method from an ARQ/Lakeflow scheduler so progress does not depend on an
-open browser; reopening the production room is also sufficient to reconcile a
-completed provider job.
+while character or video jobs are active. It reconciles durable provider state,
+creates the generated-keyframe review artifact, and assembles a completed
+provider master. The API also enqueues `run_cinematic_orchestration` in Redis;
+an ARQ worker keeps polling and advancing eligible work when the browser is
+closed. Reopening the production room remains a safe reconciliation path.
 
 ## Local run
 
@@ -108,7 +137,17 @@ OBJECT_STORAGE_LOCAL_PATH=./storage \
 ../.venv/bin/uvicorn app.main:app --port 8100
 ```
 
-In another terminal:
+Run the durable worker in another backend terminal:
+
+```bash
+cd Backend
+DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/orpheus \
+DATABASE_SSL=false \
+REDIS_URL=redis://127.0.0.1:6379/1 \
+../.venv/bin/arq app.workers.story_tasks.WorkerSettings
+```
+
+Then run the frontend:
 
 ```bash
 cd Frontend
@@ -126,6 +165,11 @@ secret manager, or in an ignored local `.env` for development.
    - `OPENAI_API_KEY` with structured-output model access for development.
    - GPT Image 2 access in the deployed video provider proxy for identity
      portraits, locations, props, keyframes, and image revisions.
+   - Complete API organization verification if the account requires it for GPT
+     Image access. The application intentionally keeps the model configurable;
+     evaluate the current GPT-5.6 family against the existing structured-output
+     tests and cost/latency targets before replacing the validated director
+     default.
 2. **Google**
    - A Gemini/Vertex project with Veo 3.1 access, billing, and quota.
    - Credentials must be available to the deployed video service/provider
@@ -160,15 +204,23 @@ secret manager, or in an ignored local `.env` for development.
      Clerk JWTs (or the chosen identity provider) and map the external subject
      to an internal owner UUID. The fixed development UUID must never be treated
      as production authentication.
+8. **Durable orchestration**
+   - A reachable Redis instance and one or more ARQ workers using
+     `app.workers.story_tasks.WorkerSettings`.
+   - Set `CINEMATIC_ORCHESTRATOR_POLL_SECONDS` and
+     `CINEMATIC_ORCHESTRATOR_MAX_SECONDS` for provider latency. A timeout does
+     not cancel provider work; a later sync or newly queued worker resumes
+     reconciliation.
 
 ## Verification status
 
 The deterministic local workflow and the complete service-backed lifecycle are
-covered by tests. The service-backed integration uses contract-faithful fake
-image, character, audio, and video providers, exercises both storyboard gates,
-downloads authenticated assets, mixes audio, and probes the final MP4 for H.264,
-AAC, 1920×1080, 24 fps, and exact 30-second duration. The same production room
-is browser-tested at desktop, tablet, and mobile sizes.
+covered by tests. Coverage includes one-request autopilot delivery, every
+creative approval, two-stage character references, checksum-bound world
+references, per-scene audio, exact-version keyframe regeneration, a forced
+provider failure and scene retry, authenticated asset downloads, and final MP4
+probes for H.264, AAC, 1920×1080, 24 fps, and exact 30-second duration. The same
+production room is browser-tested at desktop, tablet, and mobile sizes.
 
 A publication-quality master cannot be truthfully certified until the deployed
 character, video, and audio services are connected and one paid staging run is

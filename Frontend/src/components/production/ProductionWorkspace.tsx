@@ -14,9 +14,20 @@ import {
   downloadCinematicMaster,
   listCinematicProjects,
   listCinematicProviders,
+  retryCinematicProduction,
+  reviseProviderSceneAsset,
   reviseProductionArtifact,
   syncCinematicProject,
 } from "@/lib/cinematic-api";
+
+interface ProviderAnchorSelection {
+  sceneId: string;
+  sceneTitle: string;
+  sceneVersion: number;
+  assetId: string;
+  assetKind: string;
+  assetVersion: number;
+}
 
 const STAGES = [
   ["brief_review", "Brief"],
@@ -276,6 +287,12 @@ function AssetBoard({
                   typeof artifact.payload.angle_grid_url === "string"
                     ? artifact.payload.angle_grid_url
                     : null;
+                const characterSheetUrl =
+                  typeof artifact.payload.character_sheet_url === "string"
+                    ? artifact.payload.character_sheet_url
+                    : typeof artifact.payload.sheet_url === "string"
+                      ? artifact.payload.sheet_url
+                      : null;
                 const title = field(
                   artifact.payload,
                   "name",
@@ -310,6 +327,13 @@ function AssetBoard({
                       <AuthenticatedMedia
                         assetUrl={angleGridUrl}
                         alt={`${title} approved angle grid`}
+                        className="mt-2 aspect-video w-full border border-line object-cover"
+                      />
+                    )}
+                    {characterSheetUrl && characterSheetUrl !== previewUrl && (
+                      <AuthenticatedMedia
+                        assetUrl={characterSheetUrl}
+                        alt={`${title} approved reference sheet`}
                         className="mt-2 aspect-video w-full border border-line object-cover"
                       />
                     )}
@@ -353,10 +377,14 @@ function StoryboardReview({
   artifacts,
   selectedId,
   onSelect,
+  selectedProviderAsset,
+  onSelectProviderAsset,
 }: {
   artifacts: ProductionArtifact[];
   selectedId: string | null;
   onSelect: (id: string) => void;
+  selectedProviderAsset: ProviderAnchorSelection | null;
+  onSelectProviderAsset: (value: ProviderAnchorSelection) => void;
 }) {
   const shots = artifacts
     .filter((item) => item.kind === "shot")
@@ -416,10 +444,32 @@ function StoryboardReview({
                         ? asset.preview_url
                         : null;
                     const kind = String(asset.kind ?? `anchor ${assetIndex + 1}`);
+                    const assetId = String(asset.asset_id ?? assetIndex);
+                    const selected =
+                      selectedProviderAsset?.sceneId === String(scene.scene_id) &&
+                      selectedProviderAsset.assetId === assetId;
                     return (
-                      <div
-                        key={String(asset.asset_id ?? assetIndex)}
-                        className="border border-line bg-ink p-2"
+                      <button
+                        key={assetId}
+                        type="button"
+                        onClick={() =>
+                          onSelectProviderAsset({
+                            sceneId: String(scene.scene_id),
+                            sceneTitle: String(
+                              scene.title ?? `Scene ${sceneIndex + 1}`,
+                            ),
+                            sceneVersion: Number(scene.scene_version ?? 1),
+                            assetId,
+                            assetKind: kind,
+                            assetVersion: Number(asset.version ?? 1),
+                          })
+                        }
+                        aria-pressed={selected}
+                        className={`border bg-ink p-2 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                          selected
+                            ? "border-accent focus-frame"
+                            : "border-line hover:border-muted"
+                        }`}
                       >
                         {previewUrl && (
                           <AuthenticatedMedia
@@ -430,8 +480,9 @@ function StoryboardReview({
                         )}
                         <p className="mt-2 font-mono text-[10px] uppercase tracking-[0.14em] text-muted">
                           {kind.replace("_", " ")} · v{String(asset.version ?? 1)}
+                          {selected ? " · selected" : ""}
                         </p>
-                      </div>
+                      </button>
                     );
                   })}
                 </div>
@@ -599,9 +650,17 @@ function ProjectForm({
   const [duration, setDuration] = useState("45");
   const [narration, setNarration] =
     useState<CreateCinematicProject["narration_mode"]>("voice_over");
+  const [productionMode, setProductionMode] =
+    useState<CreateCinematicProject["autopilot_mode"]>("supervised");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const productionProviders = ["gpt_image_2", "character_service", "veo_3_1"];
+  const productionProviders = [
+    "openai_director",
+    "gpt_image_2",
+    "character_service",
+    "veo_3_1",
+    "elevenlabs",
+  ];
   const productionReady = productionProviders.every((providerId) =>
     providers.some(
       (provider) => provider.provider_id === providerId && provider.configured,
@@ -624,6 +683,7 @@ function ProjectForm({
         tone: ["dramatic", "grounded"],
         target_duration_seconds: Number(duration),
         narration_mode: narration,
+        autopilot_mode: productionMode,
       });
       onCreated(project);
     } catch (cause) {
@@ -670,7 +730,9 @@ function ProjectForm({
             </div>
             <div>
               <dt className="text-muted">Mode</dt>
-              <dd className="mt-1 text-paper">Supervised</dd>
+              <dd className="mt-1 text-paper">
+                {productionMode === "autopilot" ? "Autopilot" : "Supervised"}
+              </dd>
             </div>
           </dl>
         </header>
@@ -727,7 +789,7 @@ function ProjectForm({
               you already know them.
             </p>
           </div>
-          <fieldset className="mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-3">
+          <fieldset className="mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-2 xl:grid-cols-4">
             <legend className="sr-only">Production settings</legend>
             <div>
               <label
@@ -785,6 +847,28 @@ function ProjectForm({
                 <option value="silent">Silent visual</option>
               </select>
             </div>
+            <div>
+              <label
+                htmlFor="film-mode"
+                className="font-mono text-xs uppercase tracking-[0.12em] text-muted"
+              >
+                Direction
+              </label>
+              <select
+                id="film-mode"
+                value={productionMode}
+                onChange={(event) =>
+                  setProductionMode(
+                    event.target
+                      .value as CreateCinematicProject["autopilot_mode"],
+                  )
+                }
+                className="mt-2 min-h-11 w-full border border-line bg-ink px-3 py-2 text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <option value="supervised">Review creative locks</option>
+                <option value="autopilot">Make the full film</option>
+              </select>
+            </div>
           </fieldset>
           <button
             type="submit"
@@ -820,6 +904,8 @@ export function ProductionWorkspace() {
   const [working, setWorking] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [selectedProviderAsset, setSelectedProviderAsset] =
+    useState<ProviderAnchorSelection | null>(null);
   const [revisionInstruction, setRevisionInstruction] = useState("");
   const [masterUrl, setMasterUrl] = useState<string | null>(null);
   const syncingRef = useRef(false);
@@ -920,6 +1006,49 @@ export function ProductionWorkspace() {
   }, [project?.id, project?.pending_gate, project?.artifacts]);
 
   useEffect(() => {
+    const anchors = project?.artifacts.find(
+      (item) =>
+        item.kind === "storyboard" && item.entity_id === "provider_anchors",
+    );
+    if (project?.stage !== "storyboard_review" || !anchors) {
+      setSelectedProviderAsset(null);
+      return;
+    }
+    const scenes = Array.isArray(anchors.payload.scenes)
+      ? (anchors.payload.scenes as Array<Record<string, unknown>>)
+      : [];
+    const stillExists = scenes.some((scene) => {
+      const assets = Array.isArray(scene.assets)
+        ? (scene.assets as Array<Record<string, unknown>>)
+        : [];
+      return assets.some(
+        (asset) =>
+          String(scene.scene_id) === selectedProviderAsset?.sceneId &&
+          String(asset.asset_id) === selectedProviderAsset?.assetId &&
+          Number(asset.version ?? 1) === selectedProviderAsset?.assetVersion,
+      );
+    });
+    if (stillExists) return;
+    const firstScene = scenes[0];
+    const firstAsset =
+      firstScene && Array.isArray(firstScene.assets)
+        ? (firstScene.assets as Array<Record<string, unknown>>)[0]
+        : null;
+    setSelectedProviderAsset(
+      firstScene && firstAsset
+        ? {
+            sceneId: String(firstScene.scene_id),
+            sceneTitle: String(firstScene.title ?? "Scene 1"),
+            sceneVersion: Number(firstScene.scene_version ?? 1),
+            assetId: String(firstAsset.asset_id),
+            assetKind: String(firstAsset.kind ?? "keyframe"),
+            assetVersion: Number(firstAsset.version ?? 1),
+          }
+        : null,
+    );
+  }, [project, selectedProviderAsset]);
+
+  useEffect(() => {
     let active = true;
     let objectUrl: string | null = null;
     if (
@@ -1007,6 +1136,43 @@ export function ProductionWorkspace() {
     }
   }
 
+  async function requestProviderRevision() {
+    if (
+      !project ||
+      !selectedProviderAsset ||
+      revisionInstruction.trim().length < 3
+    ) {
+      setError("Select a generated keyframe and describe the change.");
+      return;
+    }
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await reviseProviderSceneAsset(
+        project.id,
+        selectedProviderAsset.sceneId,
+        selectedProviderAsset.assetId,
+        revisionInstruction.trim(),
+        selectedProviderAsset.sceneVersion,
+        selectedProviderAsset.assetVersion,
+      );
+      setProject(result.project);
+      setProjects((current) =>
+        current.map((item) =>
+          item.id === result.project.id ? result.project : item,
+        ),
+      );
+      setRevisionInstruction("");
+      setSelectedProviderAsset(null);
+    } catch (cause) {
+      setError(
+        cause instanceof Error ? cause.message : "Keyframe revision failed.",
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
   async function refreshProduction() {
     if (!project) return;
     setWorking(true);
@@ -1022,6 +1188,29 @@ export function ProductionWorkspace() {
         cause instanceof Error
           ? cause.message
           : "Could not refresh provider status.",
+      );
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function retryProduction() {
+    if (!project) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await retryCinematicProduction(project.id);
+      setProject(result.project);
+      setProjects((current) =>
+        current.map((item) =>
+          item.id === result.project.id ? result.project : item,
+        ),
+      );
+    } catch (cause) {
+      setError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not restart the failed production step.",
       );
     } finally {
       setWorking(false);
@@ -1172,6 +1361,8 @@ export function ProductionWorkspace() {
               artifacts={project.artifacts}
               selectedId={selectedArtifactId}
               onSelect={setSelectedArtifactId}
+              selectedProviderAsset={selectedProviderAsset}
+              onSelectProviderAsset={setSelectedProviderAsset}
             />
           )}
           {(project.stage === "preview_generation" ||
@@ -1274,7 +1465,46 @@ export function ProductionWorkspace() {
                     : GATE_LABEL[project.pending_gate]}
               </button>
 
-              {selectedArtifact && project.pending_gate !== "final_cut" && (
+              {reviewingGeneratedAnchors &&
+                selectedProviderAsset &&
+                project.pending_gate === "storyboard" && (
+                  <div className="mt-7 border-t border-line pt-6">
+                    <label
+                      htmlFor="provider-revision-instruction"
+                      className="font-mono text-xs uppercase tracking-[0.14em] text-paper"
+                    >
+                      Revise selected keyframe
+                    </label>
+                    <p className="mt-2 text-xs leading-relaxed text-muted">
+                      {selectedProviderAsset.sceneTitle} ·{" "}
+                      {selectedProviderAsset.assetKind.replace("_", " ")} · v
+                      {selectedProviderAsset.assetVersion}
+                    </p>
+                    <textarea
+                      id="provider-revision-instruction"
+                      value={revisionInstruction}
+                      onChange={(event) =>
+                        setRevisionInstruction(event.target.value)
+                      }
+                      placeholder="Keep the composition; move the doorway to frame-left."
+                      className="mt-3 min-h-28 w-full resize-y border border-line bg-ink px-3 py-3 text-sm leading-relaxed text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void requestProviderRevision()}
+                      disabled={
+                        working || revisionInstruction.trim().length < 3
+                      }
+                      className="mt-3 inline-flex min-h-11 w-full items-center justify-center border border-line px-4 py-3 font-mono text-xs uppercase tracking-[0.12em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      Regenerate this frame
+                    </button>
+                  </div>
+                )}
+
+              {selectedArtifact &&
+                !reviewingGeneratedAnchors &&
+                project.pending_gate !== "final_cut" && (
                 <div className="mt-7 border-t border-line pt-6">
                   <label
                     htmlFor="revision-instruction"
@@ -1313,11 +1543,19 @@ export function ProductionWorkspace() {
               </p>
               <button
                 type="button"
-                onClick={() => void refreshProduction()}
+                onClick={() => void retryProduction()}
                 disabled={working}
                 className="mt-4 inline-flex min-h-11 w-full items-center justify-center border border-line px-4 py-3 font-mono text-xs uppercase tracking-[0.12em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60"
               >
-                {working ? "Checking provider…" : "Refresh provider status"}
+                {working ? "Restarting failed work…" : "Retry failed work"}
+              </button>
+              <button
+                type="button"
+                onClick={() => void refreshProduction()}
+                disabled={working}
+                className="mt-2 inline-flex min-h-11 w-full items-center justify-center px-4 py-3 font-mono text-xs uppercase tracking-[0.12em] text-muted hover:text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60"
+              >
+                Check status only
               </button>
             </div>
           ) : (

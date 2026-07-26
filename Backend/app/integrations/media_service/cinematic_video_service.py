@@ -12,6 +12,7 @@ from app.domain.production import (
     CharacterSpec,
     CinematicScript,
     LocationSpec,
+    PropSpec,
     ShotSpec,
     VisualBible,
 )
@@ -76,12 +77,26 @@ class CinematicVideoServiceCompiler:
         title: str,
         script: CinematicScript,
         characters: list[CharacterSpec],
-        location: LocationSpec,
         visual_bible: VisualBible,
         shots: list[ShotSpec],
+        locations: list[LocationSpec] | None = None,
+        location: LocationSpec | None = None,
+        props: list[PropSpec] | None = None,
+        reference_assets: list[dict[str, Any]] | None = None,
     ) -> VideoServicePackage:
         ordered_shots = sorted(shots, key=lambda item: item.sequence)
+        normalized_locations = list(locations or ([location] if location else []))
+        normalized_props = list(props or [])
         character_by_id = {item.entity_id: item for item in characters}
+        location_by_id = {
+            item.entity_id: item for item in normalized_locations
+        }
+        prop_by_id = {item.entity_id: item for item in normalized_props}
+        reference_ids = {
+            str(item.get("entity_id"))
+            for item in (reference_assets or [])
+            if item.get("entity_id")
+        }
         trim_plan = [
             ProviderTrim(
                 shot_id=shot.entity_id,
@@ -115,6 +130,8 @@ class CinematicVideoServiceCompiler:
                     "character_job_id": character.provider_job_id,
                 }
             )
+        if not normalized_locations:
+            blockers.append("At least one approved location is required.")
 
         start_seconds = 0
         scene_prompts: list[dict[str, Any]] = []
@@ -129,6 +146,27 @@ class CinematicVideoServiceCompiler:
                 character_by_id[item].name
                 for item in shot.character_ids
                 if item in character_by_id
+            ]
+            selected_location = location_by_id.get(shot.location_id)
+            if selected_location is None:
+                blockers.append(
+                    f"{shot.entity_id} references unknown location {shot.location_id}."
+                )
+                selected_location = normalized_locations[0]
+            unknown_props = [
+                entity_id
+                for entity_id in shot.prop_ids
+                if entity_id not in prop_by_id
+            ]
+            if unknown_props:
+                blockers.append(
+                    f"{shot.entity_id} references unknown props: "
+                    f"{', '.join(unknown_props)}."
+                )
+            shot_reference_ids = [
+                entity_id
+                for entity_id in [shot.location_id, *shot.prop_ids]
+                if entity_id in reference_ids
             ]
             beat = beat_by_sequence.get(shot.scene_beat_sequence)
             dialogue = " ".join(
@@ -147,7 +185,12 @@ class CinematicVideoServiceCompiler:
                     "end_seconds": end_seconds,
                     "start_frame": start_seconds * 24,
                     "end_frame": end_seconds * 24,
-                    "location": location.name,
+                    "location": selected_location.name,
+                    "location_id": selected_location.entity_id,
+                    "prop_ids": [
+                        item for item in shot.prop_ids if item in prop_by_id
+                    ],
+                    "reference_asset_ids": shot_reference_ids,
                     "characters_present": characters_present,
                     "dialogue_excerpt": dialogue,
                     "narration_excerpt": narration,
@@ -209,7 +252,14 @@ class CinematicVideoServiceCompiler:
                     for item in characters
                 ],
                 "visual_bible": visual_bible.model_dump(mode="json"),
-                "location_bible": location.model_dump(mode="json"),
+                "location_bible": [
+                    item.model_dump(mode="json")
+                    for item in normalized_locations
+                ],
+                "prop_bible": [
+                    item.model_dump(mode="json") for item in normalized_props
+                ],
+                "reference_assets": reference_assets or [],
                 "screenplay": {
                     "version": 1,
                     "title": script.title,
@@ -308,6 +358,109 @@ class CinematicVideoServiceClient:
                     "audio_version": audio_version,
                 },
                 headers=headers,
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def revise_scene_asset(
+        self,
+        *,
+        job_id: str,
+        scene_id: str,
+        asset_id: str,
+        instruction: str,
+        expected_scene_version: int,
+        expected_asset_version: int,
+        idempotency_key: str,
+        reference_image: tuple[bytes, str] | None = None,
+    ) -> dict[str, Any]:
+        files = None
+        if reference_image is not None:
+            files = {
+                "reference_image": (
+                    "revision-reference.png",
+                    reference_image[0],
+                    reference_image[1],
+                )
+            }
+        async with httpx.AsyncClient(
+            base_url=self.settings.media_service_base_url,
+            timeout=self.settings.media_job_timeout_seconds,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(
+                (
+                    f"/v1/video-jobs/{job_id}/scenes/{scene_id}/assets/"
+                    f"{asset_id}/revisions"
+                ),
+                data={
+                    "instruction": instruction,
+                    "expected_scene_version": expected_scene_version,
+                    "expected_asset_version": expected_asset_version,
+                },
+                files=files,
+                headers=self._headers(idempotency_key=idempotency_key),
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def attach_scene_audio(
+        self,
+        *,
+        job_id: str,
+        scene_id: str,
+        audio: bytes,
+        mime_type: str,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.settings.media_service_base_url,
+            timeout=self.settings.media_job_timeout_seconds,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(
+                f"/v1/video-jobs/{job_id}/scenes/{scene_id}/audio",
+                files={"audio": ("scene.wav", audio, mime_type)},
+                headers=self._headers(idempotency_key=idempotency_key),
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def retry_scene_video(
+        self,
+        *,
+        job_id: str,
+        scene_id: str,
+        instruction: str | None,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.settings.media_service_base_url,
+            timeout=60,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(
+                f"/v1/video-jobs/{job_id}/scenes/{scene_id}/video/retry",
+                json={"instruction": instruction},
+                headers=self._headers(idempotency_key=idempotency_key),
+            )
+            response.raise_for_status()
+            return response.json()
+
+    async def resume(
+        self,
+        *,
+        job_id: str,
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        async with httpx.AsyncClient(
+            base_url=self.settings.media_service_base_url,
+            timeout=60,
+            transport=self.transport,
+        ) as client:
+            response = await client.post(
+                f"/v1/video-jobs/{job_id}/resume",
+                headers=self._headers(idempotency_key=idempotency_key),
             )
             response.raise_for_status()
             return response.json()

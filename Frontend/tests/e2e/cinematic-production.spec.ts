@@ -79,3 +79,37 @@ test("creates, approves, renders, and completes a cinematic short", async ({
   await expect(page.getByText("Production locked")).toBeVisible();
   await expect(page.getByText("Delivered")).toBeVisible();
 });
+
+test("autopilot makes the full film from one story submission", async ({
+  page,
+}) => {
+  await page.goto("/production");
+  const newProductionHeading = page.getByRole("heading", {
+    name: "Begin with the story. Direct the decisions.",
+  });
+  const newProductionButton = page.getByRole("button", {
+    name: "New production",
+  });
+  await expect(newProductionHeading.or(newProductionButton)).toBeVisible();
+  if (await newProductionButton.isVisible()) {
+    await newProductionButton.click();
+  }
+  await expect(newProductionHeading).toBeVisible();
+
+  await page.getByLabel("Working title").fill("The Last Signal — Autopilot");
+  await page.getByLabel("Story idea").fill(story);
+  await page.getByLabel("Runtime").selectOption("30");
+  await page.getByLabel("Direction").selectOption("autopilot");
+  await page.getByRole("button", { name: "Start production" }).click();
+
+  await expect(page.getByText("Production locked")).toBeVisible({
+    timeout: 30_000,
+  });
+  await expect(
+    page.getByLabel("The Last Signal — Autopilot cinematic master"),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("link", { name: "Download review master" }),
+  ).toBeVisible();
+  await expect(page.getByText("Delivered")).toBeVisible();
+});

@@ -23,8 +23,11 @@ from app.schemas.production import (
     CinematicProjectResponse,
     GateDecisionRequest,
     ProductionCommandResponse,
+    ProductionRetryRequest,
+    ProviderAssetRevisionRequest,
 )
 from app.services.cinematic_service import cinematic_production_service
+from app.workers.story_tasks import enqueue_cinematic_orchestration
 
 router = APIRouter(prefix="/v1/cinematic", tags=["cinematic production"])
 OwnerId = Annotated[UUID, Depends(get_current_user_id)]
@@ -49,7 +52,17 @@ async def create_cinematic_project(
     owner_id: OwnerId,
     session: DbSession,
 ) -> CinematicProjectResponse:
-    return await cinematic_production_service.create(session, owner_id, data)
+    project = await cinematic_production_service.create(session, owner_id, data)
+    await session.commit()
+    if project.stage not in {"completed", "final_cut_review", "needs_attention"} and (
+        project.autopilot_mode == "autopilot"
+        or any(
+            task.status in {"queued", "running"}
+            for task in project.tasks
+        )
+    ):
+        await enqueue_cinematic_orchestration(str(project.id), str(owner_id))
+    return project
 
 
 @router.get("/projects", response_model=list[CinematicProjectResponse])
@@ -120,6 +133,12 @@ async def decide_production_gate(
         notes=data.notes,
         artifact_ids=data.artifact_ids,
     )
+    await session.commit()
+    if any(
+        task.status in {"queued", "running"}
+        for task in project.tasks
+    ):
+        await enqueue_cinematic_orchestration(str(project.id), str(owner_id))
     return ProductionCommandResponse(
         project=project,
         message=(f"{gate.value.replace('_', ' ').title()} {data.decision.value}."),
@@ -146,9 +165,72 @@ async def revise_production_artifact(
         preserve=data.preserve,
         payload_patch=data.payload_patch,
     )
+    await session.commit()
+    if any(
+        task.status in {"queued", "running"}
+        for task in project.tasks
+    ):
+        await enqueue_cinematic_orchestration(str(project.id), str(owner_id))
     return ProductionCommandResponse(
         project=project,
         message="A new candidate revision is ready for review.",
+    )
+
+
+@router.post(
+    (
+        "/projects/{project_id}/provider-scenes/{scene_id}/assets/"
+        "{asset_id}/revisions"
+    ),
+    response_model=ProductionCommandResponse,
+)
+async def revise_provider_scene_asset(
+    project_id: UUID,
+    scene_id: str,
+    asset_id: str,
+    data: ProviderAssetRevisionRequest,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> ProductionCommandResponse:
+    project = await cinematic_production_service.revise_provider_asset(
+        session,
+        project_id,
+        owner_id,
+        scene_id=scene_id,
+        asset_id=asset_id,
+        instruction=data.instruction,
+        expected_scene_version=data.expected_scene_version,
+        expected_asset_version=data.expected_asset_version,
+    )
+    await session.commit()
+    await enqueue_cinematic_orchestration(str(project.id), str(owner_id))
+    return ProductionCommandResponse(
+        project=project,
+        message="A new generated keyframe version is being prepared.",
+    )
+
+
+@router.post(
+    "/projects/{project_id}/retry",
+    response_model=ProductionCommandResponse,
+)
+async def retry_cinematic_production(
+    project_id: UUID,
+    data: ProductionRetryRequest,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> ProductionCommandResponse:
+    project = await cinematic_production_service.retry(
+        session,
+        project_id,
+        owner_id,
+        instruction=data.instruction,
+    )
+    await session.commit()
+    await enqueue_cinematic_orchestration(str(project.id), str(owner_id))
+    return ProductionCommandResponse(
+        project=project,
+        message="The failed production step has been restarted.",
     )
 
 

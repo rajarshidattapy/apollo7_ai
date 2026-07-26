@@ -22,6 +22,11 @@ def build_base_plan(project: dict[str, Any]) -> NormalizedProjectPlan:
     """Create the invariant skeleton that an LLM may enrich but not rewrite."""
     scenes: list[NormalizedScenePlan] = []
     locations: dict[str, LocationBibleEntry] = {}
+    source_locations = {
+        str(item.get("name") or ""): item
+        for item in project.get("location_bible") or []
+        if isinstance(item, dict) and item.get("name")
+    }
     screenplay_scenes = list(
         (project.get("screenplay") or {}).get("scenes") or []
     )
@@ -47,16 +52,30 @@ def build_base_plan(project: dict[str, Any]) -> NormalizedProjectPlan:
         if not duration_parts:
             raise ValueError(f"Unsupported duration for {scene_id}")
         location = str(scene.get("location") or "Unspecified location")
+        source_location = source_locations.get(location, {})
         locations.setdefault(
             location,
             LocationBibleEntry(
                 location=location,
-                description=_value(location, "source"),
-                lighting=_value("cinematically motivated natural light", "default"),
+                description=_value(
+                    str(source_location.get("geography") or location),
+                    "source",
+                ),
+                lighting=_value(
+                    list(source_location.get("lighting_states") or [])
+                    or "cinematically motivated natural light",
+                    "source" if source_location else "default",
+                ),
                 weather=_value(
                     "preserve screenplay weather continuity", "default"
                 ),
-                immutable_details=_value([], "default"),
+                immutable_details=_value(
+                    [
+                        *list(source_location.get("landmarks") or []),
+                        *list(source_location.get("prohibited_drift") or []),
+                    ],
+                    "source" if source_location else "default",
+                ),
             ),
         )
         camera_angles = [

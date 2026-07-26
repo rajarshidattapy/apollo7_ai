@@ -265,6 +265,67 @@ class LocalCinematicRenderer:
             "native_audio_preserved": source_has_audio,
         }
 
+    def render_audio_segment(
+        self,
+        *,
+        project_id: UUID,
+        source_audio: Path,
+        scene_id: str,
+        start_seconds: float,
+        source_duration_seconds: float,
+        target_duration_seconds: float,
+    ) -> tuple[Path, dict[str, Any]]:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("ffmpeg is required for scene audio preparation.")
+        if not source_audio.is_file():
+            raise FileNotFoundError(source_audio)
+        path = self._asset_path(
+            project_id,
+            "audio-scenes",
+            scene_id,
+            ".wav",
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        process = subprocess.run(
+            [
+                ffmpeg,
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-ss",
+                f"{start_seconds:.3f}",
+                "-t",
+                f"{source_duration_seconds:.3f}",
+                "-i",
+                source_audio.as_posix(),
+                "-af",
+                f"apad,atrim=duration={target_duration_seconds:.3f}",
+                "-ar",
+                "48000",
+                "-ac",
+                "2",
+                "-c:a",
+                "pcm_s16le",
+                path.as_posix(),
+            ],
+            capture_output=True,
+            check=False,
+            text=True,
+            timeout=120,
+        )
+        if process.returncode != 0:
+            raise RuntimeError(
+                process.stderr.strip() or "Scene audio preparation failed."
+            )
+        return path, {
+            **self._metadata(path, renderer="scene_audio_segment"),
+            "start_seconds": start_seconds,
+            "source_duration_seconds": source_duration_seconds,
+            "target_duration_seconds": target_duration_seconds,
+        }
+
     def resolve_asset(self, storage_key: str) -> Path:
         path = (self.root / storage_key).resolve()
         if self.root not in path.parents or not path.is_file():

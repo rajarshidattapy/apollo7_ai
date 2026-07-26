@@ -74,6 +74,8 @@ class Settings(BaseSettings):
     seedance_service_token: str | None = None
     cinematic_media_mode: str = "local"
     cinematic_worker_proxy_token: str | None = None
+    cinematic_orchestrator_poll_seconds: float = 3.0
+    cinematic_orchestrator_max_seconds: int = 1800
 
     director_min_score: float = 7.5
     max_scene_revisions: int = 2

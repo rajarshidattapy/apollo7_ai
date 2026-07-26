@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import io
 import json
 from concurrent.futures import ThreadPoolExecutor
@@ -38,8 +39,28 @@ def png_bytes(color: str = "navy") -> bytes:
     return output.getvalue()
 
 
-def configured(tmp_path: Path):
+def configured(
+    tmp_path: Path,
+    *,
+    embedded_reference: bytes | None = None,
+):
     payload = json.loads(FIXTURE.read_text(encoding="utf-8"))
+    if embedded_reference is not None:
+        payload["project"]["reference_assets"] = [
+            {
+                "entity_id": "loc_kolkata_airport",
+                "name": "Kolkata airport",
+                "kind": "location_plate",
+                "mime_type": "image/png",
+                "sha256": sha256_bytes(embedded_reference),
+                "data_base64": base64.b64encode(
+                    embedded_reference
+                ).decode("ascii"),
+            }
+        ]
+        payload["project"]["scene_prompts"][0]["reference_asset_ids"] = [
+            "loc_kolkata_airport"
+        ]
     request = CreateVideoJobRequest.model_validate(payload)
     grid = png_bytes("purple")
     dependencies = {
@@ -105,6 +126,21 @@ def test_preprocess_generates_versioned_shared_boundaries(tmp_path: Path) -> Non
     first_version = public["assets"][scene_2.asset_ids[0]]["versions"][0]
     assert "storage_path" not in first_version
     assert first_version["content_url"].startswith("/v1/video-jobs/")
+
+
+def test_preprocess_uses_embedded_location_reference(tmp_path: Path) -> None:
+    location_plate = png_bytes("gold")
+    accepted, _, workers, _ = configured(
+        tmp_path,
+        embedded_reference=location_plate,
+    )
+
+    workers.preprocess(accepted.job_id)
+
+    first_call = workers.images.calls[0]
+    assert first_call["references"] == 4
+    assert "authoritative location_plate reference" in first_call["prompt"]
+    assert "Kolkata airport" in first_call["prompt"]
 
 
 def test_targeted_revision_then_exact_approval(tmp_path: Path) -> None:

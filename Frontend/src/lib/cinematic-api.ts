@@ -84,6 +84,7 @@ export interface CreateCinematicProject {
   tone: string[];
   target_duration_seconds: number;
   narration_mode: "voice_over" | "light_dialogue" | "silent";
+  autopilot_mode: "supervised" | "autopilot";
   budget_limit_usd?: number;
 }
 
@@ -218,6 +219,44 @@ export async function reviseProductionArtifact(
         instruction,
         preserve: ["all approved production facts not named in the instruction"],
       }),
+    },
+  );
+  return parse<CommandResponse>(response);
+}
+
+export async function reviseProviderSceneAsset(
+  projectId: string,
+  sceneId: string,
+  assetId: string,
+  instruction: string,
+  expectedSceneVersion: number,
+  expectedAssetVersion: number,
+): Promise<CommandResponse> {
+  const response = await fetch(
+    `${API_BASE}/v1/cinematic/projects/${projectId}/provider-scenes/${sceneId}/assets/${assetId}/revisions`,
+    {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({
+        instruction,
+        expected_scene_version: expectedSceneVersion,
+        expected_asset_version: expectedAssetVersion,
+      }),
+    },
+  );
+  return parse<CommandResponse>(response);
+}
+
+export async function retryCinematicProduction(
+  projectId: string,
+  instruction?: string,
+): Promise<CommandResponse> {
+  const response = await fetch(
+    `${API_BASE}/v1/cinematic/projects/${projectId}/retry`,
+    {
+      method: "POST",
+      headers: headers(),
+      body: JSON.stringify({ instruction: instruction || undefined }),
     },
   );
   return parse<CommandResponse>(response);

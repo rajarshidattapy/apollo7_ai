@@ -126,6 +126,9 @@ class ScriptBeat(BaseModel):
     duration_seconds: float = Field(gt=0)
     narration: str | None = None
     dialogue: list[dict[str, str]] = Field(default_factory=list)
+    character_names: list[str] = Field(default_factory=list)
+    location_name: str | None = None
+    prop_names: list[str] = Field(default_factory=list)
 
 
 class CinematicScript(BaseModel):
@@ -162,6 +165,7 @@ class CharacterSpec(BaseModel):
     reference_status: Literal["planned", "generated", "approved"] = "planned"
     provider_job_id: str | None = None
     preview_url: str | None = None
+    character_sheet_url: str | None = None
     angle_grid_url: str | None = None
 
 
@@ -174,6 +178,7 @@ class LocationSpec(BaseModel):
     lighting_states: list[str]
     prohibited_drift: list[str]
     preview_url: str | None = None
+    map_url: str | None = None
 
 
 class PropSpec(BaseModel):
@@ -183,6 +188,7 @@ class PropSpec(BaseModel):
     materials: list[str]
     continuity_states: list[str]
     preview_url: str | None = None
+    sheet_url: str | None = None
 
 
 class VisualBible(BaseModel):

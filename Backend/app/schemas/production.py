@@ -93,6 +93,16 @@ class ArtifactRevisionRequest(BaseModel):
     payload_patch: dict[str, Any] = Field(default_factory=dict)
 
 
+class ProviderAssetRevisionRequest(BaseModel):
+    instruction: str = Field(..., min_length=3, max_length=4000)
+    expected_scene_version: int = Field(..., ge=1)
+    expected_asset_version: int = Field(..., ge=1)
+
+
+class ProductionRetryRequest(BaseModel):
+    instruction: str | None = Field(default=None, max_length=4000)
+
+
 class ProductionCommandResponse(BaseModel):
     project: CinematicProjectResponse
     message: str
@@ -106,5 +116,7 @@ __all__ = [
     "CinematicProjectResponse",
     "GateDecisionRequest",
     "ProductionCommandResponse",
+    "ProductionRetryRequest",
     "ProductionTaskResponse",
+    "ProviderAssetRevisionRequest",
 ]

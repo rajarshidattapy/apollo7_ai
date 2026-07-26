@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import httpx
 import pytest
-
 from app.config import Settings
 from app.domain.production import (
     CharacterSpec,
@@ -54,6 +53,7 @@ def package(*, character_ready: bool):
             duration_seconds=beat.duration_seconds,
             character_ids=["char_protagonist"],
             location_id="loc_primary",
+            prop_ids=["prop_story_token"],
             action_beats=[
                 ShotBeat(at_seconds=0, action=beat.action),
                 ShotBeat(
@@ -80,7 +80,12 @@ def package(*, character_ready: bool):
         title=create.title,
         script=script,
         characters=[world.character],
-        location=world.location,
+        locations=[world.location],
+        props=[world.prop],
+        reference_assets=[
+            {"entity_id": "loc_primary", "sha256": "location-sha"},
+            {"entity_id": "prop_story_token", "sha256": "prop-sha"},
+        ],
         visual_bible=world.visual_bible,
         shots=shots,
     )
@@ -117,6 +122,11 @@ def test_compiler_exposes_character_blocker_and_45_second_trim_plan() -> None:
     assert all(item.generated_duration_seconds == 10 for item in value.trim_plan)
     assert all(item.trim_tail_seconds == 1 for item in value.trim_plan)
     assert value.request["project"]["total_frames"] == 50 * 24
+    assert len(value.request["project"]["location_bible"]) == 1
+    assert len(value.request["project"]["prop_bible"]) == 1
+    assert value.request["project"]["scene_prompts"][0][
+        "reference_asset_ids"
+    ] == ["loc_primary", "prop_story_token"]
 
 
 @pytest.mark.asyncio

@@ -87,6 +87,10 @@ class FakeVideoClient:
     def __init__(self, final_video: bytes):
         self.final_video = final_video
         self.approved_scenes: list[str] = []
+        self.attached_audio_scenes: list[str] = []
+        self.revised_assets: list[str] = []
+        self.retried_scenes: list[str] = []
+        self.force_attention = False
 
     async def create_job(self, *_: Any, **__: Any) -> dict[str, Any]:
         return {
@@ -96,12 +100,14 @@ class FakeVideoClient:
         }
 
     def _anchor_assets(self) -> dict[str, dict[str, Any]]:
-        return {
+        assets = {
             f"anchor-{index}": {
                 "asset_id": f"anchor-{index}",
                 "scene_id": f"shot_{index:03d}",
                 "kind": "start_frame",
-                "current_version": 1,
+                "current_version": (
+                    2 if f"anchor-{index}" in self.revised_assets else 1
+                ),
                 "versions": [
                     {
                         "version": 1,
@@ -111,12 +117,49 @@ class FakeVideoClient:
                         "content_url": "provider-private",
                         "created_at": "2026-07-26T00:00:00Z",
                         "review_state": "pending",
-                    }
+                    },
+                    *(
+                        [
+                            {
+                                "version": 2,
+                                "sha256": f"anchor-sha-{index}-revised",
+                                "bytes": len(PNG),
+                                "mime_type": "image/png",
+                                "content_url": "provider-private",
+                                "created_at": "2026-07-26T00:01:00Z",
+                                "review_state": "pending",
+                            }
+                        ]
+                        if f"anchor-{index}" in self.revised_assets
+                        else []
+                    ),
                 ],
                 "shared_by": [],
             }
             for index in range(1, 6)
         }
+        for index in range(1, 6):
+            if f"shot_{index:03d}" not in self.attached_audio_scenes:
+                continue
+            assets[f"audio-{index}"] = {
+                "asset_id": f"audio-{index}",
+                "scene_id": f"shot_{index:03d}",
+                "kind": "scene_audio",
+                "current_version": 1,
+                "versions": [
+                    {
+                        "version": 1,
+                        "sha256": f"audio-sha-{index}",
+                        "bytes": len(wav_bytes()),
+                        "mime_type": "audio/wav",
+                        "content_url": "provider-private",
+                        "created_at": "2026-07-26T00:00:00Z",
+                        "review_state": "pending",
+                    }
+                ],
+                "shared_by": [],
+            }
+        return assets
 
     async def status(self, job_id: str) -> dict[str, Any]:
         assets = self._anchor_assets()
@@ -126,13 +169,24 @@ class FakeVideoClient:
                 "sequence_number": index,
                 "title": f"Scene {index}",
                 "status": (
-                    "completed"
-                    if self.approved_scenes
-                    else "awaiting_approval"
+                    "needs_attention"
+                    if self.force_attention and index == 1
+                    else (
+                        "completed"
+                        if self.approved_scenes
+                        else "awaiting_approval"
+                    )
                 ),
-                "scene_version": 1,
+                "scene_version": (
+                    2 if f"anchor-{index}" in self.revised_assets else 1
+                ),
                 "shot_ids": [f"shot_{index:03d}"],
                 "asset_ids": [f"anchor-{index}"],
+                "audio_asset_id": (
+                    f"audio-{index}"
+                    if f"shot_{index:03d}" in self.attached_audio_scenes
+                    else None
+                ),
                 "video_attempts": [
                     {
                         "attempt": 1,
@@ -154,10 +208,20 @@ class FakeVideoClient:
             }
             for index in range(1, 6)
         ]
+        if self.force_attention:
+            return {
+                "job_id": job_id,
+                "state_version": 5,
+                "status": "needs_attention",
+                "stage": "needs_attention",
+                "scenes": scenes,
+                "assets": assets,
+                "costs": {"total_observed_usd": 1.5},
+            }
         if not self.approved_scenes:
             return {
                 "job_id": job_id,
-                "state_version": 2,
+                "state_version": 3 if self.revised_assets else 2,
                 "status": "awaiting_scene_approval",
                 "stage": "awaiting_scene_approval",
                 "scenes": scenes,
@@ -206,6 +270,19 @@ class FakeVideoClient:
 
     async def approve_scene(self, **data: Any) -> dict[str, Any]:
         self.approved_scenes.append(str(data["scene_id"]))
+        return {"accepted": True}
+
+    async def attach_scene_audio(self, **data: Any) -> dict[str, Any]:
+        self.attached_audio_scenes.append(str(data["scene_id"]))
+        return {"accepted": True}
+
+    async def revise_scene_asset(self, **data: Any) -> dict[str, Any]:
+        self.revised_assets.append(str(data["asset_id"]))
+        return {"accepted": True}
+
+    async def retry_scene_video(self, **data: Any) -> dict[str, Any]:
+        self.retried_scenes.append(str(data["scene_id"]))
+        self.force_attention = False
         return {"accepted": True}
 
     async def asset(
@@ -389,6 +466,130 @@ def test_story_to_downloadable_cinematic_master(tmp_path) -> None:
     os.getenv("RUN_DATABASE_INTEGRATION") != "1",
     reason="Set RUN_DATABASE_INTEGRATION=1 with a migrated test PostgreSQL database.",
 )
+def test_autopilot_turns_one_story_into_a_completed_master(tmp_path) -> None:
+    owner_id = str(uuid4())
+    headers = {"X-User-Id": owner_id}
+    story = (
+        "At dawn, a signal keeper discovers the final beacon is failing. "
+        "She crosses the abandoned station with its worn ignition key while "
+        "a storm closes over the valley. At the tower she must choose between "
+        "escaping safely and relighting the beacon for strangers. She turns "
+        "the key, the light returns, and the storm reveals a path home."
+    )
+    asyncio.run(engine.dispose(close=False))
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/cinematic/projects",
+            headers=headers,
+            json={
+                "title": "The Last Signal — Autopilot",
+                "story": story,
+                "autopilot_mode": "autopilot",
+                "target_duration_seconds": 30,
+            },
+        )
+
+        assert response.status_code == 201, response.text
+        project = response.json()
+        assert project["autopilot_mode"] == "autopilot"
+        assert project["stage"] == "completed"
+        assert project["status"] == "COMPLETED"
+        assert project["pending_gate"] is None
+        assert project["progress"] == 1.0
+        assert all(task["status"] == "completed" for task in project["tasks"])
+        delivery = next(
+            item for item in project["artifacts"] if item["kind"] == "delivery"
+        )
+        assert delivery["state"] == "locked"
+
+        master = client.get(
+            f"/v1/cinematic/projects/{project['id']}/master",
+            headers=headers,
+        )
+        assert master.status_code == 200, master.text
+        assert master.headers["content-type"].startswith("video/mp4")
+        assert len(master.content) > 10_000
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_DATABASE_INTEGRATION") != "1",
+    reason="Set RUN_DATABASE_INTEGRATION=1 with a migrated test PostgreSQL database.",
+)
+def test_world_revision_creates_a_new_asset_version() -> None:
+    owner_id = str(uuid4())
+    headers = {"X-User-Id": owner_id}
+    story = (
+        "At dawn, a signal keeper discovers the final beacon is failing. "
+        "She crosses the abandoned station with its worn ignition key while "
+        "a storm closes over the valley. At the tower she must choose between "
+        "escaping safely and relighting the beacon for strangers. She turns "
+        "the key, the light returns, and the storm reveals a path home."
+    )
+    asyncio.run(engine.dispose(close=False))
+
+    with TestClient(app) as client:
+        response = client.post(
+            "/v1/cinematic/projects",
+            headers=headers,
+            json={
+                "title": "The Last Signal — Revision",
+                "story": story,
+                "target_duration_seconds": 30,
+            },
+        )
+        assert response.status_code == 201, response.text
+        project_id = response.json()["id"]
+        for gate in ("brief", "script"):
+            response = client.post(
+                f"/v1/cinematic/projects/{project_id}/gates/{gate}",
+                headers=headers,
+                json={"decision": "approved"},
+            )
+            assert response.status_code == 200, response.text
+
+        location = next(
+            item
+            for item in response.json()["project"]["artifacts"]
+            if item["kind"] == "location"
+        )
+        original_geography = location["payload"]["geography"]
+        response = client.post(
+            (
+                f"/v1/cinematic/projects/{project_id}/artifacts/"
+                f"{location['id']}/revisions"
+            ),
+            headers=headers,
+            json={
+                "instruction": "Add a narrow iron footbridge in the midground.",
+                "preserve": ["lighting and all existing landmarks"],
+            },
+        )
+
+        assert response.status_code == 200, response.text
+        revised_project = response.json()["project"]
+        assert revised_project["stage"] == "world_review"
+        revised = next(
+            item
+            for item in revised_project["artifacts"]
+            if item["kind"] == "location"
+        )
+        assert revised["revision"] == 2
+        assert revised["parent_revision_id"] == location["id"]
+        assert revised["payload"]["geography"] != original_geography
+
+        image = client.get(
+            revised["payload"]["preview_url"],
+            headers=headers,
+        )
+        assert image.status_code == 200
+        assert image.headers["content-type"].startswith("image/png")
+
+
+@pytest.mark.skipif(
+    os.getenv("RUN_DATABASE_INTEGRATION") != "1",
+    reason="Set RUN_DATABASE_INTEGRATION=1 with a migrated test PostgreSQL database.",
+)
 def test_service_backed_story_to_provider_master(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -496,6 +697,14 @@ def test_service_backed_story_to_provider_master(
             headers=headers,
         )
         assert response.status_code == 200, response.text
+        assert response.json()["stage"] == "preview_generation"
+        assert len(fake_video.attached_audio_scenes) == 5
+
+        response = client.post(
+            f"/v1/cinematic/projects/{project_id}/sync",
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
         anchor_review = response.json()
         assert anchor_review["stage"] == "storyboard_review"
         assert anchor_review["next_action"].startswith(
@@ -513,6 +722,38 @@ def test_service_backed_story_to_provider_master(
         assert response.content == PNG
 
         response = client.post(
+            (
+                f"/v1/cinematic/projects/{project_id}/provider-scenes/"
+                f"{anchors['payload']['scenes'][0]['scene_id']}/assets/"
+                f"{first_anchor['asset_id']}/revisions"
+            ),
+            headers=headers,
+            json={
+                "instruction": "Make the dawn mist slightly denser.",
+                "expected_scene_version": 1,
+                "expected_asset_version": 1,
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["project"]["stage"] == "preview_generation"
+        assert fake_video.revised_assets == [first_anchor["asset_id"]]
+
+        response = client.post(
+            f"/v1/cinematic/projects/{project_id}/sync",
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        anchor_review = response.json()
+        revised_anchors = next(
+            item
+            for item in anchor_review["artifacts"]
+            if item["kind"] == "storyboard"
+            and item["entity_id"] == "provider_anchors"
+        )
+        revised_first = revised_anchors["payload"]["scenes"][0]["assets"][0]
+        assert revised_first["version"] == 2
+
+        response = client.post(
             f"/v1/cinematic/projects/{project_id}/gates/storyboard",
             headers=headers,
             json={"decision": "approved"},
@@ -520,6 +761,24 @@ def test_service_backed_story_to_provider_master(
         assert response.status_code == 200, response.text
         assert response.json()["project"]["stage"] == "final_generation"
         assert len(fake_video.approved_scenes) == 5
+
+        fake_video.force_attention = True
+        response = client.post(
+            f"/v1/cinematic/projects/{project_id}/sync",
+            headers=headers,
+        )
+        assert response.status_code == 200, response.text
+        needs_attention = response.json()
+        assert needs_attention["stage"] == "needs_attention"
+
+        response = client.post(
+            f"/v1/cinematic/projects/{project_id}/retry",
+            headers=headers,
+            json={"instruction": "Preserve the approved face and rerun the scene."},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["project"]["stage"] == "final_generation"
+        assert fake_video.retried_scenes == ["shot_001"]
 
         response = client.post(
             f"/v1/cinematic/projects/{project_id}/sync",

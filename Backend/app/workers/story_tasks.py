@@ -1,3 +1,6 @@
+import asyncio
+from typing import ClassVar
+
 from arq import create_pool
 from arq.connections import RedisSettings
 
@@ -30,7 +33,7 @@ async def run_story_pipeline(ctx: dict, project_id: str, workflow_run_id: str) -
             logger.info("Story pipeline completed for project %s", project_id)
         except Exception as exc:
             await session.rollback()
-            logger.exception("Story pipeline failed: %s", exc)
+            logger.exception("Story pipeline failed")
             async with AsyncSessionLocal() as err_session:
                 project = await err_session.get(ProjectORM, UUID(project_id))
                 run = await err_session.get(WorkflowRunORM, UUID(workflow_run_id))
@@ -47,11 +50,87 @@ async def enqueue_story_pipeline(project_id: str, workflow_run_id: str) -> None:
         redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
         await redis.enqueue_job("run_story_pipeline", project_id, workflow_run_id)
         await redis.aclose()
-    except Exception:
+    except Exception:  # noqa: BLE001
         logger.warning("Redis unavailable — running story pipeline inline.")
         await run_story_pipeline({}, project_id, workflow_run_id)
 
 
+async def run_cinematic_orchestration(
+    ctx: dict,
+    project_id: str,
+    owner_id: str,
+) -> None:
+    del ctx
+    from uuid import UUID
+
+    from app.domain.production import AutopilotMode, ProductionStage
+    from app.services.cinematic_service import cinematic_production_service
+
+    project_uuid = UUID(project_id)
+    owner_uuid = UUID(owner_id)
+    deadline = (
+        asyncio.get_running_loop().time()
+        + settings.cinematic_orchestrator_max_seconds
+    )
+    while asyncio.get_running_loop().time() < deadline:
+        async with AsyncSessionLocal() as session:
+            try:
+                snapshot = await cinematic_production_service.sync(
+                    session,
+                    project_uuid,
+                    owner_uuid,
+                )
+                await session.commit()
+            except Exception:
+                await session.rollback()
+                logger.exception(
+                    "Cinematic orchestration failed for project %s",
+                    project_id,
+                )
+                return
+        if snapshot.stage in {
+            ProductionStage.COMPLETED,
+            ProductionStage.NEEDS_ATTENTION,
+            ProductionStage.FINAL_CUT_REVIEW,
+        }:
+            return
+        if (
+            snapshot.pending_gate is not None
+            and snapshot.autopilot_mode != AutopilotMode.AUTOPILOT
+        ):
+            return
+        await asyncio.sleep(settings.cinematic_orchestrator_poll_seconds)
+    logger.warning(
+        "Cinematic orchestration reached its time limit for project %s",
+        project_id,
+    )
+
+
+async def enqueue_cinematic_orchestration(
+    project_id: str,
+    owner_id: str,
+) -> bool:
+    try:
+        redis = await create_pool(RedisSettings.from_dsn(settings.redis_url))
+        await redis.enqueue_job(
+            "run_cinematic_orchestration",
+            project_id,
+            owner_id,
+        )
+        await redis.aclose()
+        return True
+    except Exception:  # noqa: BLE001
+        logger.warning(
+            "Redis unavailable — cinematic progress will continue on the next "
+            "API sync instead of a durable background worker."
+        )
+        return False
+
+
 class WorkerSettings:
-    functions = [run_story_pipeline]
+    functions: ClassVar[list] = [
+        run_story_pipeline,
+        run_cinematic_orchestration,
+    ]
     redis_settings = RedisSettings.from_dsn(settings.redis_url)
+    job_timeout = settings.cinematic_orchestrator_max_seconds + 60

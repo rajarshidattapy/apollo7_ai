@@ -4,7 +4,7 @@ import json
 from collections.abc import Callable
 from typing import Generic, TypeVar
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, model_validator
 
 from app.config import settings
 from app.domain.production import (
@@ -23,14 +23,39 @@ T = TypeVar("T", bound=BaseModel)
 
 BRIEF_PROMPT_VERSION = "cinematic_brief_v1"
 SCRIPT_PROMPT_VERSION = "cinematic_script_v1"
-WORLD_PROMPT_VERSION = "cinematic_world_v1"
+WORLD_PROMPT_VERSION = "cinematic_world_v2"
+REVISION_PROMPT_VERSION = "cinematic_revision_v1"
 
 
 class WorldDraft(BaseModel):
-    character: CharacterSpec
-    location: LocationSpec
-    prop: PropSpec
+    characters: list[CharacterSpec] = Field(min_length=1, max_length=8)
+    locations: list[LocationSpec] = Field(min_length=1, max_length=8)
+    props: list[PropSpec] = Field(default_factory=list, max_length=12)
     visual_bible: VisualBible
+
+    @model_validator(mode="after")
+    def validate_unique_entities(self) -> WorldDraft:
+        values = [*self.characters, *self.locations, *self.props]
+        ids = [item.entity_id for item in values]
+        if len(ids) != len(set(ids)):
+            raise ValueError("World entity IDs must be unique.")
+        return self
+
+    # Compatibility helpers keep callers concise while the production model is
+    # now correctly plural.
+    @property
+    def character(self) -> CharacterSpec:
+        return self.characters[0]
+
+    @property
+    def location(self) -> LocationSpec:
+        return self.locations[0]
+
+    @property
+    def prop(self) -> PropSpec:
+        if not self.props:
+            raise ValueError("This world has no recurring prop.")
+        return self.props[0]
 
 
 class DirectorDraft(BaseModel, Generic[T]):
@@ -88,15 +113,18 @@ class CinematicDirector:
     ) -> DirectorDraft[CinematicScript]:
         return await self._complete_or_fallback(
             system_prompt=(
-                "You are a screenwriter and editor creating a five-beat cinematic "
-                "short. Every beat must be filmable as one continuous shot with one "
+                "You are a screenwriter and editor creating a four-to-eight-beat "
+                "cinematic short. Every beat must be filmable as one continuous shot with one "
                 "primary visible action. Use only facts supported by the story and "
                 "approved brief. Build threshold, pressure, choice, consequence, and "
                 "afterimage. Beat durations must be positive, no more than 12 seconds, "
                 f"and sum exactly to {brief.duration_seconds} seconds. Narration must "
                 "be concise enough to perform within its beat. Keep continuity facts "
                 "concrete: identity, wardrobe, geography, screen direction, and prop "
-                "state."
+                "state. For each beat, list every visible named character in "
+                "character_names, the visible location in location_name, and every "
+                "recurring visible object in prop_names. Dialogue entries use keys "
+                "speaker and text and preserve exact words."
             ),
             user_prompt=json.dumps(
                 {
@@ -121,13 +149,15 @@ class CinematicDirector:
         result = await self._complete_or_fallback(
             system_prompt=(
                 "You are a production designer and casting director for a cinematic "
-                "short. Create one distinctive fictional protagonist, one primary "
-                "location, one recurring story prop, and one coherent visual bible. "
+                "short. Create a reusable production library containing every named "
+                "on-screen character, every distinct location, every recurring or "
+                "continuity-critical prop, and one coherent visual bible. "
                 "Derive them from the source and approved script, never from generic "
                 "genre shorthand. Descriptions must be visual and reusable by image "
                 "and video generation systems. Lock identity, wardrobe, geography, "
                 "landmarks, material details, lighting states, and prohibited drift. "
-                "Use entity_id char_protagonist, loc_primary, and prop_story_token. "
+                "Use stable lowercase entity IDs prefixed char_, loc_, and prop_. "
+                "Include only entities that appear or materially affect the film. "
                 "Avoid copyrighted characters, celebrities, logos, and gratuitous "
                 "neon science-fiction styling."
             ),
@@ -143,10 +173,74 @@ class CinematicDirector:
             prompt_version=WORLD_PROMPT_VERSION,
             fallback=fallback,
         )
-        result.value.character.entity_id = "char_protagonist"
-        result.value.location.entity_id = "loc_primary"
-        result.value.prop.entity_id = "prop_story_token"
+        self._normalize_world_ids(result.value)
         return result
+
+    async def revise(
+        self,
+        *,
+        current: BaseModel,
+        instruction: str,
+        preserve: list[str],
+        output_model: type[T],
+        fallback: Callable[[], T],
+    ) -> DirectorDraft[T]:
+        return await self._complete_or_fallback(
+            system_prompt=(
+                "You are revising one approved film-production object. Apply the "
+                "requested change fully while retaining all facts the user asked to "
+                "preserve and every unrelated field. Return the complete revised "
+                "object, never a fragment or commentary. Do not add revision notes "
+                "inside creative prose. Preserve stable entity IDs, exact timings, "
+                "and schema invariants unless the instruction explicitly requires "
+                "a change."
+            ),
+            user_prompt=json.dumps(
+                {
+                    "current_object": current.model_dump(mode="json"),
+                    "requested_change": instruction,
+                    "preserve": preserve,
+                },
+                indent=2,
+            ),
+            output_model=output_model,
+            prompt_version=REVISION_PROMPT_VERSION,
+            fallback=fallback,
+        )
+
+    @staticmethod
+    def _normalize_world_ids(world: WorldDraft) -> None:
+        def slug(value: str) -> str:
+            cleaned = "".join(
+                character.lower() if character.isalnum() else "_"
+                for character in value
+            )
+            return "_".join(part for part in cleaned.split("_") if part)[:80]
+
+        seen: set[str] = set()
+        for prefix, values in (
+            ("char", world.characters),
+            ("loc", world.locations),
+            ("prop", world.props),
+        ):
+            for index, item in enumerate(values, start=1):
+                supplied = item.entity_id.strip().lower()
+                supplied_is_valid = (
+                    supplied.startswith(f"{prefix}_")
+                    and supplied == slug(supplied)
+                )
+                base = (
+                    supplied
+                    if supplied_is_valid
+                    else f"{prefix}_{slug(item.name) or index}"
+                )
+                candidate = base
+                suffix = 2
+                while candidate in seen:
+                    candidate = f"{base}_{suffix}"
+                    suffix += 1
+                item.entity_id = candidate
+                seen.add(candidate)
 
     @staticmethod
     async def _complete_or_fallback(

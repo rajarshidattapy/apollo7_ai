@@ -1,12 +1,12 @@
 import pytest
-from pydantic import ValidationError
-
+from app.agents.cinematic_director import CinematicDirector
 from app.domain.production import (
     CinematicProjectCreate,
     CinematicScript,
     CreativeBrief,
 )
 from app.services.cinematic_service import CinematicProductionService
+from pydantic import ValidationError
 
 STORY = (
     "At dawn, a signal keeper discovers the final beacon is failing. "
@@ -53,6 +53,16 @@ def test_draft_script_produces_timed_five_shot_structure() -> None:
     assert sum(beat.duration_seconds for beat in script.beats) == 30
     assert all(beat.duration_seconds <= 12 for beat in script.beats)
     assert script.continuity_facts
+
+
+def test_world_id_normalization_preserves_valid_stable_ids() -> None:
+    world = CinematicProductionService._draft_world()
+
+    CinematicDirector._normalize_world_ids(world)
+
+    assert world.character.entity_id == "char_protagonist"
+    assert world.location.entity_id == "loc_primary"
+    assert world.prop.entity_id == "prop_story_token"
 
 
 def test_compiled_shot_prompt_has_reference_roles_and_rules() -> None:
