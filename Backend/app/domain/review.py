@@ -22,13 +22,12 @@ class ReviewIssue(BaseModel):
     severity: IssueSeverity
     start_time: float | None = None
     end_time: float | None = None
-    asset_ids: list[UUID]
+    asset_ids: list[UUID] = Field(default_factory=list)
     description: str
     evidence: str
     target_service: RevisionTarget
     correction_instruction: str
-    preserve: list[str]
-
+    preserve: list[str] = Field(default_factory=list)
 
 class DirectorReview(BaseModel):
     id: UUID

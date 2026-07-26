@@ -2,6 +2,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.domain.director import CorrectionInstruction, TechnicalMetrics
 from app.domain.enums import GenerationType
 from app.domain.screenplay import ScreenplayParameters
 
@@ -45,9 +46,67 @@ class SceneGenerateRequest(BaseModel):
 
 
 class SceneRegenerateRequest(BaseModel):
-    job_types: list[GenerationType]
+    job_types: list[GenerationType] = Field(default_factory=list)
     preserve: list[str] = Field(default_factory=list)
     correction_instruction: str | None = None
+    review_id: UUID | None = None
+
+
+class SceneReviewRequest(BaseModel):
+    generation_version: int = 1
+    asset_urls: list[str] = Field(default_factory=list)
+    transcript: list[dict] = Field(default_factory=list)
+    technical_metrics: TechnicalMetrics | None = None
+    notes: str | None = None
+    create_revision_jobs: bool = True
+
+
+class SceneRecalibrateRequest(BaseModel):
+    previous_review_id: UUID
+    generation_version: int = 1
+    asset_urls: list[str] = Field(default_factory=list)
+    transcript: list[dict] = Field(default_factory=list)
+    technical_metrics: TechnicalMetrics | None = None
+    create_revision_jobs: bool = True
+
+
+class CreativeVisionUpsertRequest(BaseModel):
+    """Creator override / partial update of director creative vision."""
+
+    logline_vision: str | None = None
+    emotional_journey: list[str] | None = None
+    visual_language: list[str] | None = None
+    audio_language: list[str] | None = None
+    pacing_strategy: str | None = None
+    genre_tone_notes: str | None = None
+    continuity_priorities: list[str] | None = None
+    evaluation_strictness: str | None = None
+    locked_rules: list[str] | None = None
+
+
+class ProjectContinuityReviewRequest(BaseModel):
+    assets_index: dict = Field(
+        default_factory=dict,
+        description="Optional map of scene_id -> asset urls/descriptions",
+    )
+    create_revision_jobs: bool = True
+
+
+class HumanDirectorOverrideRequest(BaseModel):
+    action: str = Field(
+        ...,
+        description=(
+            "approve_scene | reject_scene | lock_scene | approve_continuity | "
+            "reject_continuity | apply_corrections | update_locked_rules"
+        ),
+    )
+    scene_id: UUID | None = None
+    review_id: UUID | None = None
+    continuity_report_id: UUID | None = None
+    notes: str | None = None
+    locked_rules: list[str] = Field(default_factory=list)
+    corrections: list[CorrectionInstruction] = Field(default_factory=list)
+    force_approve: bool = False
 
 
 class ExportCreateRequest(BaseModel):

@@ -4,6 +4,7 @@ from app.api.v1 import (
     auth,
     character_jobs,
     characters,
+    director,
     cinematic,
     media_assets,
     production_bible,
@@ -30,6 +31,7 @@ api_router.include_router(sources.router)
 api_router.include_router(scripts.router)
 api_router.include_router(characters.router)
 api_router.include_router(scenes.router)
+api_router.include_router(director.router)
 api_router.include_router(production_bible.router)
 api_router.include_router(video_gen_prompt.router)
 api_router.include_router(reviews.router)
