@@ -1,0 +1,159 @@
+import json
+from uuid import uuid4
+
+import httpx
+import pytest
+
+from app.config import Settings
+from app.domain.production import (
+    CharacterSpec,
+    CinematicProjectCreate,
+    GenerationPurpose,
+    ShotBeat,
+    ShotSpec,
+)
+from app.integrations.media_service.cinematic_video_service import (
+    CinematicVideoServiceClient,
+    CinematicVideoServiceCompiler,
+    partition_veo_duration,
+    provider_duration,
+)
+from app.services.cinematic_service import CinematicProductionService
+
+STORY = (
+    "At dawn, a signal keeper discovers the final beacon is failing. "
+    "She crosses the abandoned station with its worn ignition key while a storm "
+    "closes over the valley. At the tower she must choose between escaping safely "
+    "and relighting the beacon for strangers. She turns the key, the light returns, "
+    "and the storm reveals a path home."
+)
+
+
+def package(*, character_ready: bool):
+    create = CinematicProjectCreate(
+        title="The Last Signal",
+        story=STORY,
+        target_duration_seconds=45,
+    )
+    brief = CinematicProductionService._draft_brief(create)
+    script = CinematicProductionService._draft_script(
+        brief.model_dump(mode="json"),
+        STORY,
+    )
+    world = CinematicProductionService._draft_world()
+    if character_ready:
+        world.character.provider_job_id = str(uuid4())
+        world.character.reference_status = "approved"
+    shots = [
+        ShotSpec(
+            entity_id=f"shot_{index:03d}",
+            sequence=index,
+            scene_beat_sequence=beat.sequence,
+            title=beat.title,
+            story_function=beat.story_function,
+            duration_seconds=beat.duration_seconds,
+            character_ids=["char_protagonist"],
+            location_id="loc_primary",
+            action_beats=[
+                ShotBeat(at_seconds=0, action=beat.action),
+                ShotBeat(
+                    at_seconds=beat.duration_seconds - 0.5,
+                    action="Hold the reaction.",
+                ),
+            ],
+            shot_size="wide",
+            camera_angle="eye level",
+            lens_mm=35,
+            camera_movement="locked frame",
+            lighting="motivated dawn",
+            continuity_in=["screen direction left to right"],
+            continuity_out=["story token remains in the right hand"],
+            must=["preserve identity"],
+            may_vary=["wind"],
+            must_not=["no extra people", "no text"],
+            prompt=f"Cinematic shot {index}.",
+        )
+        for index, beat in enumerate(script.beats, start=1)
+    ]
+    return CinematicVideoServiceCompiler().compile(
+        project_id=uuid4(),
+        title=create.title,
+        script=script,
+        characters=[world.character],
+        location=world.location,
+        visual_bible=world.visual_bible,
+        shots=shots,
+    )
+
+
+@pytest.mark.parametrize(
+    ("target", "generated", "segments"),
+    [
+        (4, 4, [4]),
+        (6, 6, [6]),
+        (8, 8, [8]),
+        (9, 10, [6, 4]),
+        (12, 12, [8, 4]),
+    ],
+)
+def test_provider_duration_compiles_to_exact_veo_segments(
+    target: float,
+    generated: int,
+    segments: list[int],
+) -> None:
+    assert provider_duration(target) == generated
+    assert partition_veo_duration(generated) == segments
+
+
+def test_compiler_exposes_character_blocker_and_45_second_trim_plan() -> None:
+    value = package(character_ready=False)
+
+    assert value.ready is False
+    assert value.blockers == [
+        "The Protagonist needs an approved character-service job."
+    ]
+    assert value.target_duration_seconds == 45
+    assert value.generation_duration_seconds == 50
+    assert all(item.generated_duration_seconds == 10 for item in value.trim_plan)
+    assert all(item.trim_tail_seconds == 1 for item in value.trim_plan)
+    assert value.request["project"]["total_frames"] == 50 * 24
+
+
+@pytest.mark.asyncio
+async def test_video_service_client_submits_compiled_contract_with_auth() -> None:
+    value = package(character_ready=True)
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/v1/video-jobs"
+        assert request.headers["Authorization"] == "Bearer service-token"
+        assert request.headers["Idempotency-Key"] == "project:storyboard:1"
+        body = json.loads(request.content)
+        assert body["project"]["total_duration_seconds"] == 50
+        assert len(body["character_bindings"]) == 1
+        return httpx.Response(
+            202,
+            json={
+                "job_id": "video-job-1",
+                "status_url": "/v1/video-jobs/video-job-1",
+            },
+        )
+
+    client = CinematicVideoServiceClient(
+        Settings(
+            database_url="postgresql+asyncpg://unused",
+            media_service_base_url="https://video.example",
+            media_service_token="service-token",
+        ),
+        transport=httpx.MockTransport(handler),
+    )
+    response = await client.create_job(
+        value,
+        idempotency_key="project:storyboard:1",
+    )
+
+    assert response["job_id"] == "video-job-1"
+
+
+def test_generation_purpose_enum_remains_compatible_with_service_tasks() -> None:
+    assert GenerationPurpose.FINAL.value == "final"
+    assert CharacterSpec.model_fields["provider_job_id"].default is None

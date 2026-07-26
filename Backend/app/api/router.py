@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from app.api.v1 import (
     characters,
+    cinematic,
     projects,
     reviews,
     scenes,
@@ -11,6 +12,7 @@ from app.api.v1 import (
 )
 
 api_router = APIRouter()
+api_router.include_router(cinematic.router)
 api_router.include_router(projects.router)
 api_router.include_router(sources.router)
 api_router.include_router(scripts.router)

@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, status
+from fastapi.responses import FileResponse
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.database import get_db
+from app.core.security import get_current_user_id
+from app.domain.production import ApprovalGate
+from app.integrations.media_service.cinematic_providers import (
+    ProviderCapability,
+    cinematic_provider_registry,
+)
+from app.integrations.media_service.cinematic_video_service import (
+    VideoServicePackage,
+)
+from app.schemas.production import (
+    ArtifactRevisionRequest,
+    CinematicProjectCreate,
+    CinematicProjectResponse,
+    GateDecisionRequest,
+    ProductionCommandResponse,
+)
+from app.services.cinematic_service import cinematic_production_service
+
+router = APIRouter(prefix="/v1/cinematic", tags=["cinematic production"])
+OwnerId = Annotated[UUID, Depends(get_current_user_id)]
+DbSession = Annotated[AsyncSession, Depends(get_db)]
+
+
+@router.get("/providers", response_model=list[ProviderCapability])
+async def list_cinematic_providers(
+    owner_id: OwnerId,
+) -> list[ProviderCapability]:
+    del owner_id
+    return cinematic_provider_registry.capabilities()
+
+
+@router.post(
+    "/projects",
+    response_model=CinematicProjectResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_cinematic_project(
+    data: CinematicProjectCreate,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> CinematicProjectResponse:
+    return await cinematic_production_service.create(session, owner_id, data)
+
+
+@router.get("/projects", response_model=list[CinematicProjectResponse])
+async def list_cinematic_projects(
+    owner_id: OwnerId,
+    session: DbSession,
+) -> list[CinematicProjectResponse]:
+    return await cinematic_production_service.list_projects(session, owner_id)
+
+
+@router.get(
+    "/projects/{project_id}",
+    response_model=CinematicProjectResponse,
+)
+async def get_cinematic_project(
+    project_id: UUID,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> CinematicProjectResponse:
+    return await cinematic_production_service.snapshot(session, project_id, owner_id)
+
+
+@router.get(
+    "/projects/{project_id}/provider-package",
+    response_model=VideoServicePackage,
+)
+async def get_cinematic_provider_package(
+    project_id: UUID,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> VideoServicePackage:
+    return await cinematic_production_service.provider_package(
+        session,
+        project_id,
+        owner_id,
+    )
+
+
+@router.post(
+    "/projects/{project_id}/gates/{gate}",
+    response_model=ProductionCommandResponse,
+)
+async def decide_production_gate(
+    project_id: UUID,
+    gate: ApprovalGate,
+    data: GateDecisionRequest,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> ProductionCommandResponse:
+    project = await cinematic_production_service.decide_gate(
+        session,
+        project_id,
+        owner_id,
+        gate,
+        data.decision,
+        notes=data.notes,
+        artifact_ids=data.artifact_ids,
+    )
+    return ProductionCommandResponse(
+        project=project,
+        message=(f"{gate.value.replace('_', ' ').title()} {data.decision.value}."),
+    )
+
+
+@router.post(
+    "/projects/{project_id}/artifacts/{artifact_id}/revisions",
+    response_model=ProductionCommandResponse,
+)
+async def revise_production_artifact(
+    project_id: UUID,
+    artifact_id: UUID,
+    data: ArtifactRevisionRequest,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> ProductionCommandResponse:
+    project = await cinematic_production_service.revise_artifact(
+        session,
+        project_id,
+        owner_id,
+        artifact_id,
+        instruction=data.instruction,
+        preserve=data.preserve,
+        payload_patch=data.payload_patch,
+    )
+    return ProductionCommandResponse(
+        project=project,
+        message="A new candidate revision is ready for review.",
+    )
+
+
+@router.get("/projects/{project_id}/master", response_class=FileResponse)
+async def download_cinematic_master(
+    project_id: UUID,
+    owner_id: OwnerId,
+    session: DbSession,
+) -> FileResponse:
+    path = await cinematic_production_service.master_path(session, project_id, owner_id)
+    return FileResponse(
+        path,
+        media_type="video/mp4",
+        filename=f"orpheus-{project_id}-master.mp4",
+    )

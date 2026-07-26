@@ -1,327 +1,1087 @@
 "use client";
 
-import dynamic from "next/dynamic";
-import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { DirectorStrip } from "@/components/dashboard/DirectorStrip";
-import { useSessionProduction } from "@/lib/mock/use-session-production";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
-  approveScene,
-  briefingForScene,
-  genomeLabel,
-  queueExport,
-  regenerateScene,
-  type MockScene,
-} from "@/lib/mock/session-production";
+  type ApprovalGate,
+  type CinematicProject,
+  type CreateCinematicProject,
+  type ProviderCapability,
+  type ProductionArtifact,
+  createCinematicProject,
+  decideProductionGate,
+  downloadCinematicMaster,
+  listCinematicProjects,
+  listCinematicProviders,
+  reviseProductionArtifact,
+} from "@/lib/cinematic-api";
 
-const WorkflowCanvas = dynamic(
-  () =>
-    import("@/components/dashboard/WorkflowCanvas").then(
-      (m) => m.WorkflowCanvas,
-    ),
-  {
-    ssr: false,
-    loading: () => (
-      <div className="flex h-[min(42vh,420px)] items-center justify-center bg-charcoal">
-        <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted">
-          Loading genome…
+const STAGES = [
+  ["brief_review", "Brief"],
+  ["script_review", "Script"],
+  ["world_review", "Cast & world"],
+  ["voice_review", "Voices"],
+  ["storyboard_review", "Storyboard"],
+  ["preview_generation", "Previews"],
+  ["final_generation", "Final footage"],
+  ["edit_assembly", "Assembly"],
+  ["final_cut_review", "Final cut"],
+  ["completed", "Delivered"],
+] as const;
+
+const GATE_LABEL: Record<ApprovalGate, string> = {
+  brief: "Approve brief",
+  script: "Approve script",
+  world: "Approve cast & world",
+  voice: "Approve voices",
+  storyboard: "Approve storyboard & generate",
+  final_cut: "Approve final cut",
+};
+
+const REVIEW_KINDS: Record<ApprovalGate, string[]> = {
+  brief: ["creative_brief"],
+  script: ["script"],
+  world: ["character", "location", "prop", "visual_bible"],
+  voice: ["voice"],
+  storyboard: ["shot", "storyboard"],
+  final_cut: ["final_clip", "edit_timeline", "delivery"],
+};
+
+function field(
+  payload: Record<string, unknown>,
+  key: string,
+  fallback = "Not specified",
+): string {
+  const value = payload[key];
+  if (Array.isArray(value)) return value.map(String).join(" · ");
+  if (typeof value === "string" || typeof value === "number") return String(value);
+  return fallback;
+}
+
+function values(
+  payload: Record<string, unknown>,
+  key: string,
+): string[] {
+  const value = payload[key];
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+function stageIndex(project: CinematicProject): number {
+  if (project.stage === "completed") return STAGES.length - 1;
+  const index = STAGES.findIndex(([value]) => value === project.stage);
+  return index < 0 ? 0 : index;
+}
+
+function ArtifactState({ state }: { state: ProductionArtifact["state"] }) {
+  return (
+    <span
+      className={`font-mono text-[11px] uppercase tracking-[0.14em] ${
+        state === "approved" || state === "locked"
+          ? "text-heat-ok"
+          : state === "rejected"
+            ? "text-accent"
+            : "text-muted"
+      }`}
+    >
+      {state}
+    </span>
+  );
+}
+
+function BriefReview({ artifact }: { artifact: ProductionArtifact }) {
+  const p = artifact.payload;
+  return (
+    <article className="max-w-4xl">
+      <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+        Creative contract
+      </p>
+      <h2 className="mt-3 font-display text-4xl leading-none text-paper md:text-6xl">
+        {field(p, "title")}
+      </h2>
+      <p className="mt-6 max-w-prose text-base leading-relaxed text-paper">
+        {field(p, "logline")}
+      </p>
+      <ol className="mt-8 grid border border-line md:grid-cols-3">
+        {values(p, "story_spine").map((line, index) => (
+          <li
+            key={`${index}-${line}`}
+            className="border-b border-line p-5 last:border-b-0 md:border-b-0 md:border-r md:last:border-r-0"
+          >
+            <span className="font-mono text-xs text-accent">0{index + 1}</span>
+            <p className="mt-3 text-sm leading-relaxed text-paper">{line}</p>
+          </li>
+        ))}
+      </ol>
+      <dl className="mt-8 grid gap-x-8 gap-y-5 border-t border-line pt-6 sm:grid-cols-2">
+        {[
+          ["Protagonist", field(p, "protagonist")],
+          ["Objective", field(p, "objective")],
+          ["Obstacle", field(p, "obstacle")],
+          ["Emotional change", field(p, "emotional_change")],
+          ["Tone", field(p, "tone")],
+          ["Narration", field(p, "narration_mode").replace("_", " ")],
+        ].map(([label, value]) => (
+          <div key={label}>
+            <dt className="font-mono text-xs uppercase tracking-[0.16em] text-muted">
+              {label}
+            </dt>
+            <dd className="mt-1 text-sm leading-relaxed text-paper">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </article>
+  );
+}
+
+function ScriptReview({ artifact }: { artifact: ProductionArtifact }) {
+  const beats = Array.isArray(artifact.payload.beats)
+    ? (artifact.payload.beats as Array<Record<string, unknown>>)
+    : [];
+  return (
+    <div className="space-y-4">
+      <div className="max-w-3xl">
+        <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+          Timed screenplay
+        </p>
+        <h2 className="mt-2 font-display text-4xl text-paper">
+          {field(artifact.payload, "title")}
+        </h2>
+        <p className="mt-3 text-sm leading-relaxed text-muted">
+          {field(artifact.payload, "logline")}
         </p>
       </div>
-    ),
-  },
-);
+      <ol className="border-t border-line">
+        {beats.map((beat, index) => (
+          <li
+            key={String(beat.title ?? index)}
+            className="grid gap-3 border-b border-line py-5 md:grid-cols-[5rem_1fr_9rem]"
+          >
+            <div className="font-mono text-xs text-accent">
+              {String(index + 1).padStart(2, "0")}
+            </div>
+            <div>
+              <h3 className="font-display text-2xl text-paper">
+                {String(beat.title ?? "Untitled beat")}
+              </h3>
+              <p className="mt-1 text-sm text-muted">
+                {String(beat.story_function ?? "")}
+              </p>
+              <p className="mt-3 max-w-prose text-sm leading-relaxed text-paper">
+                {String(beat.action ?? "")}
+              </p>
+            </div>
+            <div className="font-mono text-xs uppercase tracking-[0.12em] text-muted md:text-right">
+              <p>{Number(beat.duration_seconds ?? 0).toFixed(1)} sec</p>
+              <p className="mt-2 text-paper">{String(beat.emotional_state ?? "")}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
 
-function viewerCopy(scene: MockScene): string {
-  switch (scene.status) {
-    case "generating":
-    case "regenerating":
-      return "Neural activity — agents rewriting this frame…";
-    case "queued":
-      return "Waiting in the genome queue. Script ready; plates not generated yet.";
-    case "approved":
-      return "Approved plate locked in the cut. Preview stands in for picture + sound.";
-    case "review":
-      return "Preview placeholder for generated picture + sound. Decide below.";
-    default:
-      return "Preview placeholder for generated picture + sound.";
+function AssetBoard({
+  artifacts,
+  selectedId,
+  onSelect,
+}: {
+  artifacts: ProductionArtifact[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const sections = [
+    ["character", "Characters"],
+    ["location", "Locations"],
+    ["prop", "Props"],
+    ["visual_bible", "Look / color"],
+    ["voice", "Voices"],
+  ];
+  return (
+    <div className="space-y-8">
+      {sections.map(([kind, title]) => {
+        const cards = artifacts.filter((item) => item.kind === kind);
+        if (!cards.length) return null;
+        return (
+          <section key={kind}>
+            <div className="mb-3 flex items-baseline justify-between gap-4">
+              <h2 className="font-display text-3xl text-paper">{title}</h2>
+              <p className="font-mono text-xs uppercase tracking-[0.16em] text-muted">
+                {cards.length} approval {cards.length === 1 ? "object" : "objects"}
+              </p>
+            </div>
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {cards.map((artifact) => {
+                const selected = artifact.id === selectedId;
+                return (
+                  <button
+                    key={artifact.id}
+                    type="button"
+                    onClick={() => onSelect(artifact.id)}
+                    aria-pressed={selected}
+                    className={`min-h-48 border p-5 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                      selected
+                        ? "border-accent bg-surface focus-frame"
+                        : "border-line bg-charcoal hover:border-muted"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-4">
+                      <span className="font-mono text-xs uppercase tracking-[0.14em] text-accent">
+                        {kind.replace("_", " ")}
+                      </span>
+                      <ArtifactState state={artifact.state} />
+                    </div>
+                    <h3 className="mt-6 font-display text-2xl text-paper">
+                      {field(
+                        artifact.payload,
+                        "name",
+                        field(artifact.payload, "character_name", "Project look"),
+                      )}
+                    </h3>
+                    <p className="mt-3 line-clamp-4 text-sm leading-relaxed text-muted">
+                      {field(
+                        artifact.payload,
+                        "identity_description",
+                        field(
+                          artifact.payload,
+                          "geography",
+                          field(
+                            artifact.payload,
+                            "story_function",
+                            field(
+                              artifact.payload,
+                              "description",
+                              field(artifact.payload, "medium"),
+                            ),
+                          ),
+                        ),
+                      )}
+                    </p>
+                    <p className="mt-5 font-mono text-xs uppercase tracking-[0.12em] text-paper">
+                      Revision {artifact.revision} · select to revise
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+function StoryboardReview({
+  artifacts,
+  selectedId,
+  onSelect,
+}: {
+  artifacts: ProductionArtifact[];
+  selectedId: string | null;
+  onSelect: (id: string) => void;
+}) {
+  const shots = artifacts
+    .filter((item) => item.kind === "shot")
+    .sort(
+      (a, b) =>
+        Number(a.payload.sequence ?? 0) - Number(b.payload.sequence ?? 0),
+    );
+  return (
+    <div>
+      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
+        <div>
+          <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+            Shot compiler
+          </p>
+          <h2 className="mt-2 font-display text-4xl text-paper">
+            Storyboard & continuity
+          </h2>
+        </div>
+        <p className="max-w-md text-sm leading-relaxed text-muted">
+          Approving this board starts preview checks, final generation, and the
+          first assembled cut.
+        </p>
+      </div>
+      <ol className="mt-8 grid gap-3 md:grid-cols-2">
+        {shots.map((shot) => {
+          const selected = shot.id === selectedId;
+          return (
+            <li key={shot.id}>
+              <button
+                type="button"
+                onClick={() => onSelect(shot.id)}
+                aria-pressed={selected}
+                className={`h-full min-h-60 w-full border p-5 text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  selected
+                    ? "border-accent bg-surface focus-frame"
+                    : "border-line bg-charcoal hover:border-muted"
+                }`}
+              >
+                <div className="flex justify-between gap-4 font-mono text-xs uppercase tracking-[0.14em]">
+                  <span className="text-accent">
+                    Shot {String(shot.payload.sequence ?? "").padStart(2, "0")}
+                  </span>
+                  <span className="text-muted">
+                    {Number(shot.payload.duration_seconds ?? 0).toFixed(1)} sec
+                  </span>
+                </div>
+                <h3 className="mt-5 font-display text-3xl text-paper">
+                  {field(shot.payload, "title")}
+                </h3>
+                <p className="mt-2 text-sm leading-relaxed text-muted">
+                  {field(shot.payload, "story_function")}
+                </p>
+                <dl className="mt-6 grid grid-cols-2 gap-4 border-t border-line pt-4 font-mono text-xs uppercase tracking-[0.1em]">
+                  <div>
+                    <dt className="text-muted">Camera</dt>
+                    <dd className="mt-1 text-paper">
+                      {field(shot.payload, "shot_size")}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-muted">Lens</dt>
+                    <dd className="mt-1 text-paper">
+                      {field(shot.payload, "lens_mm")}mm
+                    </dd>
+                  </div>
+                  <div className="col-span-2">
+                    <dt className="text-muted">Movement</dt>
+                    <dd className="mt-1 text-paper">
+                      {field(shot.payload, "camera_movement")}
+                    </dd>
+                  </div>
+                </dl>
+              </button>
+            </li>
+          );
+        })}
+      </ol>
+    </div>
+  );
+}
+
+function FinalCut({
+  project,
+  masterUrl,
+}: {
+  project: CinematicProject;
+  masterUrl: string | null;
+}) {
+  const delivery = project.artifacts.find((item) => item.kind === "delivery");
+  return (
+    <div className="grid gap-8 xl:grid-cols-[minmax(0,1fr)_20rem]">
+      <section>
+        <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+          Final-cut review
+        </p>
+        <h2 className="mt-2 font-display text-4xl text-paper md:text-5xl">
+          {project.title}
+        </h2>
+        <div className="mt-6 aspect-video overflow-hidden border border-line bg-charcoal cutout">
+          {masterUrl ? (
+            <video
+              src={masterUrl}
+              className="h-full w-full object-cover"
+              controls
+              playsInline
+              aria-label={`${project.title} cinematic master`}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center p-8 text-center">
+              <p className="max-w-md font-mono text-xs uppercase tracking-[0.16em] text-muted">
+                Preparing the review master…
+              </p>
+            </div>
+          )}
+        </div>
+        {delivery &&
+          delivery.payload.provenance !== null &&
+          typeof delivery.payload.provenance === "object" && (
+            <p className="mt-3 text-xs leading-relaxed text-muted">
+              Local validation render. Paid cinematic providers are connected
+              through the same approved timeline contract.
+            </p>
+          )}
+      </section>
+      <aside className="border border-line bg-surface p-5">
+        <p className="font-mono text-xs uppercase tracking-[0.16em] text-accent">
+          Delivery manifest
+        </p>
+        <dl className="mt-5 space-y-4 text-sm">
+          {[
+            ["Runtime", `${project.target_duration_seconds} sec`],
+            ["Master", `${project.aspect_ratio} · ${project.output_resolution}`],
+            ["Tasks", String(project.tasks.length)],
+            [
+              "Checks",
+              project.tasks.every((task) => task.status === "completed")
+                ? "All passed"
+                : "Needs attention",
+            ],
+            ["Estimated provider spend", `$${project.estimated_cost_usd.toFixed(2)}`],
+          ].map(([label, value]) => (
+            <div key={label} className="border-b border-line pb-3 last:border-b-0">
+              <dt className="font-mono text-xs uppercase tracking-[0.12em] text-muted">
+                {label}
+              </dt>
+              <dd className="mt-1 text-paper">{value}</dd>
+            </div>
+          ))}
+        </dl>
+        {masterUrl && (
+          <a
+            href={masterUrl}
+            download={`${project.title.replace(/\s+/g, "-").toLowerCase()}-master.mp4`}
+            className="mt-6 inline-flex min-h-11 w-full items-center justify-center border border-line px-4 py-3 text-center font-mono text-xs uppercase tracking-[0.14em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+          >
+            Download review master
+          </a>
+        )}
+      </aside>
+    </div>
+  );
+}
+
+function ProjectForm({
+  onCreated,
+  providers,
+}: {
+  onCreated: (project: CinematicProject) => void;
+  providers: ProviderCapability[];
+}) {
+  const [title, setTitle] = useState("");
+  const [story, setStory] = useState("");
+  const [genre, setGenre] = useState("cinematic drama");
+  const [duration, setDuration] = useState("45");
+  const [narration, setNarration] =
+    useState<CreateCinematicProject["narration_mode"]>("voice_over");
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const productionProviders = ["gpt_image_2", "character_service", "veo_3_1"];
+  const productionReady = productionProviders.every((providerId) =>
+    providers.some(
+      (provider) => provider.provider_id === providerId && provider.configured,
+    ),
+  );
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError(null);
+    if (story.trim().length < 40) {
+      setError("Give Orpheus at least a few sentences so it can shape a film.");
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const project = await createCinematicProject({
+        title: title.trim() || "Untitled cinematic short",
+        story: story.trim(),
+        genre: genre.trim() || "cinematic drama",
+        tone: ["dramatic", "grounded"],
+        target_duration_seconds: Number(duration),
+        narration_mode: narration,
+      });
+      onCreated(project);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start the film.");
+    } finally {
+      setSubmitting(false);
+    }
   }
+
+  return (
+    <div className="mx-auto flex w-full max-w-6xl flex-1 items-center px-4 py-12 md:px-8">
+      <div className="grid w-full gap-12 lg:grid-cols-[minmax(0,0.8fr)_minmax(28rem,1.2fr)] lg:items-start">
+        <header>
+          <p className="font-mono text-xs uppercase tracking-[0.22em] text-accent">
+            New cinematic short
+          </p>
+          <h1 className="mt-4 max-w-xl text-balance font-display text-5xl leading-[0.95] text-paper md:text-7xl">
+            Begin with the story. Direct the decisions.
+          </h1>
+          <p className="mt-6 max-w-prose text-base leading-relaxed text-muted">
+            Orpheus shapes a brief, screenplay, cast, world, voices, shots, and
+            finished cut. You approve the creative locks before expensive work.
+          </p>
+          <div className="mt-6 border-l-2 border-accent bg-surface p-4">
+            <p className="font-mono text-xs uppercase tracking-[0.14em] text-paper">
+              {productionReady
+                ? "Production media connected"
+                : "Local validation studio"}
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-muted">
+              {productionReady
+                ? "Approved assets can be handed to the character and cinematic motion services."
+                : "The full approval flow and review master work now. Publication-quality image, motion, and audio services still need credentials."}
+            </p>
+          </div>
+          <dl className="mt-8 grid grid-cols-3 border-y border-line py-4 font-mono text-xs uppercase tracking-[0.12em]">
+            <div>
+              <dt className="text-muted">Master</dt>
+              <dd className="mt-1 text-paper">16:9</dd>
+            </div>
+            <div>
+              <dt className="text-muted">Frame rate</dt>
+              <dd className="mt-1 text-paper">24 fps</dd>
+            </div>
+            <div>
+              <dt className="text-muted">Mode</dt>
+              <dd className="mt-1 text-paper">Supervised</dd>
+            </div>
+          </dl>
+        </header>
+        <form
+          onSubmit={submit}
+          className="border border-line bg-surface p-5 md:p-8"
+          aria-busy={submitting}
+        >
+          {error && (
+            <div
+              role="alert"
+              className="mb-6 border-l-2 border-accent bg-ink p-4 text-sm text-paper"
+            >
+              <p className="font-medium">Couldn&apos;t start the production</p>
+              <p className="mt-1 text-muted">{error}</p>
+            </div>
+          )}
+          <div>
+            <label
+              htmlFor="film-title"
+              className="font-mono text-xs uppercase tracking-[0.16em] text-paper"
+            >
+              Working title
+            </label>
+            <input
+              id="film-title"
+              type="text"
+              value={title}
+              onChange={(event) => setTitle(event.target.value)}
+              autoComplete="off"
+              placeholder="The Last Signal"
+              className="mt-2 min-h-11 w-full border border-line bg-ink px-3 py-2 text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            />
+          </div>
+          <div className="mt-5">
+            <label
+              htmlFor="film-story"
+              className="font-mono text-xs uppercase tracking-[0.16em] text-paper"
+            >
+              Story idea <span className="text-accent">*</span>
+            </label>
+            <textarea
+              id="film-story"
+              required
+              value={story}
+              onChange={(event) => setStory(event.target.value)}
+              aria-invalid={error && story.trim().length < 40 ? "true" : undefined}
+              aria-describedby="film-story-help"
+              placeholder="A signal keeper discovers the last beacon is failing…"
+              className="mt-2 min-h-56 w-full resize-y border border-line bg-ink px-3 py-3 leading-relaxed text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+            />
+            <p id="film-story-help" className="mt-2 text-xs text-muted">
+              A paragraph is enough. Include the desire, obstacle, and change if
+              you already know them.
+            </p>
+          </div>
+          <fieldset className="mt-5 grid gap-4 border-t border-line pt-5 sm:grid-cols-3">
+            <legend className="sr-only">Production settings</legend>
+            <div>
+              <label
+                htmlFor="film-genre"
+                className="font-mono text-xs uppercase tracking-[0.12em] text-muted"
+              >
+                Genre
+              </label>
+              <input
+                id="film-genre"
+                type="text"
+                value={genre}
+                onChange={(event) => setGenre(event.target.value)}
+                autoComplete="off"
+                className="mt-2 min-h-11 w-full border border-line bg-ink px-3 py-2 text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="film-duration"
+                className="font-mono text-xs uppercase tracking-[0.12em] text-muted"
+              >
+                Runtime
+              </label>
+              <select
+                id="film-duration"
+                value={duration}
+                onChange={(event) => setDuration(event.target.value)}
+                className="mt-2 min-h-11 w-full border border-line bg-ink px-3 py-2 text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <option value="30">30 seconds</option>
+                <option value="45">45 seconds</option>
+                <option value="60">60 seconds</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="film-narration"
+                className="font-mono text-xs uppercase tracking-[0.12em] text-muted"
+              >
+                Performance
+              </label>
+              <select
+                id="film-narration"
+                value={narration}
+                onChange={(event) =>
+                  setNarration(
+                    event.target.value as CreateCinematicProject["narration_mode"],
+                  )
+                }
+                className="mt-2 min-h-11 w-full border border-line bg-ink px-3 py-2 text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+              >
+                <option value="voice_over">Voice-over</option>
+                <option value="light_dialogue">Light dialogue</option>
+                <option value="silent">Silent visual</option>
+              </select>
+            </div>
+          </fieldset>
+          <button
+            type="submit"
+            disabled={submitting}
+            className="mt-7 inline-flex min-h-12 w-full items-center justify-center border border-accent bg-accent px-5 py-3 font-mono text-xs uppercase tracking-[0.16em] text-paper hover:bg-accent-deep focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60"
+          >
+            {submitting ? "Director is shaping the brief…" : "Start production"}
+          </button>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function LoadingWorkspace() {
+  return (
+    <div className="flex flex-1 flex-col px-4 py-8 md:px-8" aria-label="Loading production">
+      <div className="h-4 w-40 bg-line motion-safe:animate-pulse" />
+      <div className="mt-5 h-14 max-w-xl bg-surface motion-safe:animate-pulse" />
+      <div className="mt-10 grid flex-1 gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="min-h-96 border border-line bg-charcoal motion-safe:animate-pulse" />
+        <div className="min-h-64 border border-line bg-surface motion-safe:animate-pulse" />
+      </div>
+    </div>
+  );
 }
 
 export function ProductionWorkspace() {
-  const { production, ready, update, reset } = useSessionProduction();
-  const [selectedSceneId, setSelectedSceneId] = useState<string | null>(null);
+  const [projects, setProjects] = useState<CinematicProject[]>([]);
+  const [providers, setProviders] = useState<ProviderCapability[]>([]);
+  const [project, setProject] = useState<CinematicProject | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [working, setWorking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [revisionInstruction, setRevisionInstruction] = useState("");
+  const [masterUrl, setMasterUrl] = useState<string | null>(null);
 
-  // Bind selection to the open project; keep user's pick while browsing scenes
+  async function load() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [available, capabilities] = await Promise.all([
+        listCinematicProjects(),
+        listCinematicProviders(),
+      ]);
+      setProjects(available);
+      setProviders(capabilities);
+      setProject((current) => {
+        if (current) {
+          return available.find((item) => item.id === current.id) ?? available[0] ?? null;
+        }
+        return available[0] ?? null;
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not load productions.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   useEffect(() => {
-    if (!production) {
-      setSelectedSceneId(null);
+    void load();
+  }, []);
+
+  useEffect(() => {
+    if (!project?.pending_gate) {
+      setSelectedArtifactId(null);
       return;
     }
-    setSelectedSceneId((prev) => {
-      if (prev && production.scenes.some((s) => s.id === prev)) return prev;
-      return production.currentSceneId;
-    });
-  }, [production?.id]);
+    const kinds = REVIEW_KINDS[project.pending_gate];
+    const reviewable = project.artifacts.filter((item) => kinds.includes(item.kind));
+    setSelectedArtifactId((current) =>
+      reviewable.some((item) => item.id === current)
+        ? current
+        : (reviewable[0]?.id ?? null),
+    );
+  }, [project?.id, project?.pending_gate, project?.artifacts]);
 
-  // When pipeline advances focus (approve → next), follow unless user is browsing another scene
   useEffect(() => {
-    if (!production) return;
-    setSelectedSceneId((prev) => {
-      if (!prev) return production.currentSceneId;
-      const prevScene = production.scenes.find((s) => s.id === prev);
-      // Stay on a scene the user is inspecting if it's not the live focus and still exists
-      if (
-        prev !== production.currentSceneId &&
-        prevScene &&
-        prevScene.status !== "generating" &&
-        prevScene.status !== "regenerating"
-      ) {
-        return prev;
-      }
-      return production.currentSceneId;
-    });
-  }, [production?.currentSceneId, production?.tick]);
-
-  const scene = useMemo(() => {
-    if (!production) return null;
-    return (
-      production.scenes.find((s) => s.id === selectedSceneId) ??
-      production.scenes.find((s) => s.id === production.currentSceneId) ??
-      production.scenes[0] ??
-      null
-    );
-  }, [production, selectedSceneId]);
-
-  const briefing = useMemo(() => {
-    if (!production || !scene) return null;
-    return briefingForScene(production, scene);
-  }, [production, scene]);
-
-  if (!ready) {
-    return (
-      <div className="flex flex-1 items-center justify-center p-10">
-        <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
-          Loading session…
-        </p>
-      </div>
-    );
-  }
-
-  if (!production || !scene || !briefing) {
-    return (
-      <div className="flex flex-1 flex-col justify-center px-8 py-20 md:px-16">
-        <p className="font-mono text-[10px] uppercase tracking-[0.22em] text-accent">
-          Production
-        </p>
-        <h1 className="mt-3 font-display text-5xl text-paper">No project open</h1>
-        <p className="mt-4 max-w-md text-muted">
-          The genome visualizer is project-scoped. Feed a story to open a
-          production session.
-        </p>
-        <Link
-          href="/projects"
-          className="mt-8 inline-flex w-fit border border-accent bg-accent px-5 py-2.5 font-mono text-[11px] uppercase tracking-[0.16em] text-paper"
-        >
-          Feed a story on Projects
-        </Link>
-      </div>
-    );
-  }
-
-  const canApprove = scene.status === "review";
-  const canRegen =
-    scene.status === "review" || scene.status === "regenerating";
-  const canExport =
-    production.stage === "export" ||
-    production.stage === "complete" ||
-    production.scenes.every((s) => s.status === "approved");
-
-  const selectScene = (id: string) => {
-    setSelectedSceneId(id);
-    if (id !== production.currentSceneId) {
-      update({ ...production, currentSceneId: id });
+    let active = true;
+    let objectUrl: string | null = null;
+    if (
+      project &&
+      (project.stage === "final_cut_review" || project.stage === "completed")
+    ) {
+      void downloadCinematicMaster(project.id)
+        .then((blob) => {
+          if (!active) return;
+          objectUrl = URL.createObjectURL(blob);
+          setMasterUrl(objectUrl);
+        })
+        .catch((cause) => {
+          if (active) {
+            setError(
+              cause instanceof Error ? cause.message : "Could not load the master.",
+            );
+          }
+        });
+    } else {
+      setMasterUrl(null);
     }
-  };
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [project]);
+
+  const selectedArtifact = useMemo(
+    () =>
+      project?.artifacts.find((item) => item.id === selectedArtifactId) ?? null,
+    [project, selectedArtifactId],
+  );
+
+  function acceptCreated(created: CinematicProject) {
+    setProjects((current) => [created, ...current]);
+    setProject(created);
+    setError(null);
+  }
+
+  async function approveGate() {
+    if (!project?.pending_gate) return;
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await decideProductionGate(
+        project.id,
+        project.pending_gate,
+        "approved",
+      );
+      setProject(result.project);
+      setProjects((current) =>
+        current.map((item) => (item.id === result.project.id ? result.project : item)),
+      );
+      setRevisionInstruction("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Approval failed.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  async function requestRevision() {
+    if (!project || !selectedArtifact || revisionInstruction.trim().length < 3) {
+      setError("Select an approval object and describe the change.");
+      return;
+    }
+    setWorking(true);
+    setError(null);
+    try {
+      const result = await reviseProductionArtifact(
+        project.id,
+        selectedArtifact.id,
+        revisionInstruction.trim(),
+      );
+      setProject(result.project);
+      setProjects((current) =>
+        current.map((item) => (item.id === result.project.id ? result.project : item)),
+      );
+      setRevisionInstruction("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Revision failed.");
+    } finally {
+      setWorking(false);
+    }
+  }
+
+  if (loading) return <LoadingWorkspace />;
+
+  if (error && !project) {
+    return (
+      <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col justify-center px-4 py-16">
+        <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+          Production connection
+        </p>
+        <h1 className="mt-3 font-display text-5xl text-paper">
+          Couldn&apos;t open the studio
+        </h1>
+        <p className="mt-4 max-w-prose text-muted">{error}</p>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="mt-7 min-h-11 w-fit border border-line px-5 py-3 font-mono text-xs uppercase tracking-[0.14em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+        >
+          Retry connection
+        </button>
+      </div>
+    );
+  }
+
+  if (!project) {
+    return <ProjectForm onCreated={acceptCreated} providers={providers} />;
+  }
+
+  const currentIndex = stageIndex(project);
+  const worldArtifacts = project.artifacts.filter((item) =>
+    ["character", "location", "prop", "visual_bible", "voice"].includes(item.kind),
+  );
+  const brief = project.artifacts.find((item) => item.kind === "creative_brief");
+  const script = project.artifacts.find((item) => item.kind === "script");
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <DirectorStrip />
-
-      <div className="relative h-[min(56vh,600px)] shrink-0 border-b border-line">
-        <WorkflowCanvas />
-      </div>
-
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <aside className="border-b border-line lg:w-56 lg:shrink-0 lg:border-b-0 lg:border-r">
-          <div className="border-b border-line px-4 py-4">
-            <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-accent">
-              Timeline
-            </p>
-            <p className="mt-1 font-display text-xl text-paper">
-              {production.title}
-            </p>
-            <p className="font-mono text-[9px] uppercase tracking-[0.14em] text-muted">
-              {genomeLabel(production.stage)}
-            </p>
-          </div>
-          <ul className="flex overflow-x-auto lg:block lg:overflow-visible">
-            {production.scenes.map((s) => {
-              const active = s.id === scene.id;
-              return (
-                <li key={s.id}>
-                  <button
-                    type="button"
-                    onClick={() => selectScene(s.id)}
-                    aria-pressed={active}
-                    className={`flex w-full min-w-[140px] flex-col border-r border-line px-4 py-4 text-left transition hover:bg-surface lg:border-r-0 lg:border-b ${
-                      active ? "bg-surface focus-frame" : ""
-                    }`}
-                  >
-                    <span className="font-mono text-[9px] text-muted">
-                      {s.duration}
-                    </span>
-                    <span className="font-display text-lg text-paper">
-                      {s.title}
-                    </span>
-                    <span
-                      className={`mt-1 font-mono text-[9px] uppercase tracking-[0.14em] ${
-                        s.status === "approved"
-                          ? "text-heat-ok"
-                          : s.status === "review"
-                            ? "text-accent"
-                            : "text-muted"
-                      }`}
-                    >
-                      {s.status}
-                      {s.score ? ` · ${s.score}` : ""}
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </aside>
-
-        <section className="flex min-w-0 flex-1 flex-col" key={scene.id}>
-          <div className="relative flex min-h-[240px] flex-1 items-center justify-center bg-charcoal">
-            <div className="absolute inset-4 overflow-hidden border border-line cutout md:inset-6">
-              {scene.status === "queued" ? (
-                <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                  <p className="font-mono text-[9px] uppercase tracking-[0.22em] text-accent">
-                    Scene viewer · {scene.status}
-                  </p>
-                  <p className="font-display text-3xl text-paper md:text-4xl">
-                    {scene.title}
-                  </p>
-                  <p className="max-w-md text-sm text-muted">
-                    {viewerCopy(scene)}
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <video
-                    key={scene.id}
-                    className="h-full w-full object-cover"
-                    src="/demo/orpheus-demo.mp4"
-                    autoPlay
-                    muted
-                    loop
-                    playsInline
-                    controls
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent px-5 py-4">
-                    <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-accent">
-                      Scene viewer · {scene.status} · demo stock
-                    </p>
-                    <p className="font-display text-2xl text-paper">
-                      {scene.title}
-                    </p>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          <div className="grid gap-0 border-t border-line lg:grid-cols-2">
-            <div className="border-b border-line p-5 lg:border-b-0 lg:border-r lg:p-6">
-              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-muted">
-                Script · {scene.title}
-              </p>
-              <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-paper">
-                {scene.script}
-              </p>
-            </div>
-
-            <div className="p-5 lg:p-6">
-              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-accent">
-                Director panel · {scene.title}
-              </p>
-              <h2 className="mt-2 font-display text-2xl text-paper">
-                {briefing.task}
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-muted">
-                {briefing.reasoning}
-              </p>
-              <dl className="mt-5 space-y-2 border-t border-line pt-4 font-mono text-[10px] uppercase tracking-[0.14em]">
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted">Confidence</dt>
-                  <dd className="text-paper">{briefing.confidence}%</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted">Delegated</dt>
-                  <dd className="text-paper">{briefing.delegatedAgent}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted">Scene score</dt>
-                  <dd className="text-accent">{scene.score || "—"}</dd>
-                </div>
-                <div className="flex justify-between gap-4">
-                  <dt className="text-muted">Outcome</dt>
-                  <dd className="text-right text-paper">
-                    {briefing.expectedOutcome}
-                  </dd>
-                </div>
-              </dl>
-
-              <div className="mt-6 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  disabled={!canApprove}
-                  onClick={() => update(approveScene(production, scene.id))}
-                  className="border border-accent bg-accent px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  Approve scene
-                </button>
-                <button
-                  type="button"
-                  disabled={!canRegen || scene.status === "regenerating"}
-                  onClick={() =>
-                    update(regenerateScene(production, scene.id, "visual"))
-                  }
-                  className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper hover:border-accent disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  Regenerate visual
-                </button>
-                <button
-                  type="button"
-                  disabled={!canExport}
-                  onClick={() => update(queueExport(production, "Movie"))}
-                  className="border border-line px-4 py-2.5 font-mono text-[11px] uppercase tracking-[0.14em] text-paper hover:border-accent disabled:cursor-not-allowed disabled:opacity-30"
-                >
-                  Export movie
-                </button>
+      <header className="border-b border-line bg-ink px-4 py-4 md:px-8">
+        <div className="mx-auto flex max-w-7xl flex-col gap-4">
+          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-end">
+            <div>
+              <div className="flex flex-wrap items-center gap-3">
+                <p className="font-mono text-xs uppercase tracking-[0.2em] text-accent">
+                  Cinematic short
+                </p>
+                <span className="font-mono text-xs uppercase tracking-[0.12em] text-muted">
+                  {project.aspect_ratio} · {project.output_resolution} ·{" "}
+                  {project.target_duration_seconds}s
+                </span>
               </div>
-
+              <h1 className="mt-2 font-display text-4xl leading-none text-paper md:text-5xl">
+                {project.title}
+              </h1>
+            </div>
+            <div className="flex w-full gap-2 md:w-auto">
+              <label className="min-w-0 flex-1 md:w-64">
+                <span className="sr-only">Open production</span>
+                <select
+                  value={project.id}
+                  onChange={(event) => {
+                    const next = projects.find(
+                      (item) => item.id === event.target.value,
+                    );
+                    if (next) setProject(next);
+                  }}
+                  className="min-h-11 w-full border border-line bg-surface px-3 py-2 font-mono text-xs uppercase tracking-[0.1em] text-paper focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                >
+                  {projects.map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.title}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <button
                 type="button"
-                onClick={reset}
-                className="mt-6 block font-mono text-[10px] uppercase tracking-[0.16em] text-muted hover:text-accent"
+                onClick={() => {
+                  setProject(null);
+                  setError(null);
+                }}
+                className="min-h-11 shrink-0 border border-line px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
               >
-                Reset session
+                New production
               </button>
             </div>
           </div>
-        </section>
+          <nav aria-label="Production stages" className="overflow-x-auto">
+            <ol className="flex min-w-max border-t border-line">
+              {STAGES.map(([value, label], index) => {
+                const active = project.stage === value;
+                const complete =
+                  index < currentIndex || project.stage === "completed";
+                return (
+                  <li
+                    key={value}
+                    aria-current={active ? "step" : undefined}
+                    className={`min-w-36 border-r border-line px-3 py-3 last:border-r-0 ${
+                      active ? "bg-surface focus-frame" : ""
+                    }`}
+                  >
+                    <p
+                      className={`font-mono text-[11px] uppercase tracking-[0.12em] ${
+                        active
+                          ? "text-accent"
+                          : complete
+                            ? "text-paper"
+                            : "text-muted"
+                      }`}
+                    >
+                      {String(index + 1).padStart(2, "0")} · {label}
+                    </p>
+                  </li>
+                );
+              })}
+            </ol>
+          </nav>
+        </div>
+      </header>
+
+      <div className="mx-auto grid w-full max-w-7xl flex-1 gap-0 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <main className="min-w-0 border-line px-4 py-8 md:px-8 lg:border-r lg:py-10">
+          {project.stage === "brief_review" && brief && (
+            <BriefReview artifact={brief} />
+          )}
+          {project.stage === "script_review" && script && (
+            <ScriptReview artifact={script} />
+          )}
+          {(project.stage === "world_review" || project.stage === "voice_review") && (
+            <AssetBoard
+              artifacts={worldArtifacts}
+              selectedId={selectedArtifactId}
+              onSelect={setSelectedArtifactId}
+            />
+          )}
+          {project.stage === "storyboard_review" && (
+            <StoryboardReview
+              artifacts={project.artifacts}
+              selectedId={selectedArtifactId}
+              onSelect={setSelectedArtifactId}
+            />
+          )}
+          {(project.stage === "preview_generation" ||
+            project.stage === "final_generation" ||
+            project.stage === "edit_assembly") && (
+            <div className="flex min-h-96 flex-col justify-center">
+              <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+                Director thinking
+              </p>
+              <h2 className="mt-3 max-w-3xl font-display text-5xl text-paper">
+                {project.next_action}
+              </h2>
+              <div className="mt-8 h-px w-full overflow-hidden bg-line">
+                <div
+                  className="h-full bg-accent transition-[width] duration-300"
+                  style={{ width: `${Math.round(project.progress * 100)}%` }}
+                />
+              </div>
+            </div>
+          )}
+          {(project.stage === "final_cut_review" ||
+            project.stage === "completed") && (
+            <FinalCut project={project} masterUrl={masterUrl} />
+          )}
+        </main>
+
+        <aside className="bg-surface px-4 py-7 md:px-6 lg:sticky lg:top-0 lg:h-[calc(100vh-4rem)] lg:overflow-y-auto">
+          <p className="font-mono text-xs uppercase tracking-[0.18em] text-accent">
+            Director decision
+          </p>
+          <h2 className="mt-3 font-display text-3xl text-paper">
+            {project.next_action}
+          </h2>
+          <dl className="mt-6 space-y-3 border-y border-line py-5 font-mono text-xs uppercase tracking-[0.1em]">
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Progress</dt>
+              <dd className="text-paper">{Math.round(project.progress * 100)}%</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Mode</dt>
+              <dd className="text-paper">{project.autopilot_mode}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Estimate</dt>
+              <dd className="text-paper">${project.estimated_cost_usd.toFixed(2)}</dd>
+            </div>
+          </dl>
+
+          {error && (
+            <div role="alert" className="mt-5 border-l-2 border-accent bg-ink p-4">
+              <p className="text-sm font-medium text-paper">Action needs attention</p>
+              <p className="mt-1 text-sm leading-relaxed text-muted">{error}</p>
+            </div>
+          )}
+
+          {project.pending_gate ? (
+            <>
+              <button
+                type="button"
+                onClick={() => void approveGate()}
+                disabled={working}
+                className="mt-6 inline-flex min-h-12 w-full items-center justify-center border border-accent bg-accent px-4 py-3 text-center font-mono text-xs uppercase tracking-[0.14em] text-paper hover:bg-accent-deep focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-wait disabled:opacity-60"
+              >
+                {working
+                  ? project.pending_gate === "storyboard"
+                    ? "Testing shots & assembling…"
+                    : "Locking decision…"
+                  : GATE_LABEL[project.pending_gate]}
+              </button>
+
+              {selectedArtifact && project.pending_gate !== "final_cut" && (
+                <div className="mt-7 border-t border-line pt-6">
+                  <label
+                    htmlFor="revision-instruction"
+                    className="font-mono text-xs uppercase tracking-[0.14em] text-paper"
+                  >
+                    Request a focused change
+                  </label>
+                  <p className="mt-2 text-xs leading-relaxed text-muted">
+                    Selected: {selectedArtifact.kind.replace("_", " ")} · revision{" "}
+                    {selectedArtifact.revision}
+                  </p>
+                  <textarea
+                    id="revision-instruction"
+                    value={revisionInstruction}
+                    onChange={(event) => setRevisionInstruction(event.target.value)}
+                    placeholder="Keep the identity; make the wardrobe less ceremonial."
+                    className="mt-3 min-h-28 w-full resize-y border border-line bg-ink px-3 py-3 text-sm leading-relaxed text-paper placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void requestRevision()}
+                    disabled={working || revisionInstruction.trim().length < 3}
+                    className="mt-3 inline-flex min-h-11 w-full items-center justify-center border border-line px-4 py-3 font-mono text-xs uppercase tracking-[0.12em] text-paper hover:border-accent focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Generate revision
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="mt-6 border border-line bg-ink p-5">
+              <p className="font-display text-2xl text-paper">Production locked</p>
+              <p className="mt-2 text-sm leading-relaxed text-muted">
+                The approved master and production lineage are ready.
+              </p>
+            </div>
+          )}
+
+          <div className="mt-8 border-t border-line pt-5">
+            <p className="font-mono text-xs uppercase tracking-[0.14em] text-muted">
+              Recent production tasks
+            </p>
+            {project.tasks.length ? (
+              <ol className="mt-3 space-y-3">
+                {project.tasks.slice(0, 5).map((task) => (
+                  <li key={task.id} className="flex items-start justify-between gap-3">
+                    <span className="text-xs leading-relaxed text-paper">
+                      {task.operation.replaceAll("_", " ")}
+                    </span>
+                    <span
+                      className={`font-mono text-[11px] uppercase tracking-[0.1em] ${
+                        task.status === "completed" ? "text-heat-ok" : "text-muted"
+                      }`}
+                    >
+                      {task.status}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            ) : (
+              <p className="mt-3 text-xs leading-relaxed text-muted">
+                No media spend yet. Approval gates are still shaping production.
+              </p>
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );
