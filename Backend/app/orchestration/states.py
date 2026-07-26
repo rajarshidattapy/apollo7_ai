@@ -36,13 +36,16 @@ PROJECT_TRANSITIONS: dict[ProjectStatus, set[ProjectStatus]] = {
     },
     ProjectStatus.REVIEWING_MEDIA: {
         ProjectStatus.REVISION_REQUIRED,
+        ProjectStatus.GENERATING_MEDIA,
         ProjectStatus.FINAL_REVIEW,
+        ProjectStatus.AWAITING_HUMAN_REVIEW,
         ProjectStatus.FAILED,
         ProjectStatus.CANCELLED,
     },
     ProjectStatus.REVISION_REQUIRED: {
         ProjectStatus.GENERATING_MEDIA,
         ProjectStatus.REVIEWING_MEDIA,
+        ProjectStatus.AWAITING_HUMAN_REVIEW,
         ProjectStatus.FAILED,
         ProjectStatus.CANCELLED,
     },
@@ -56,6 +59,7 @@ PROJECT_TRANSITIONS: dict[ProjectStatus, set[ProjectStatus]] = {
     ProjectStatus.AWAITING_HUMAN_REVIEW: {
         ProjectStatus.PLANNING_PRODUCTION,
         ProjectStatus.GENERATING_MEDIA,
+        ProjectStatus.REVIEWING_MEDIA,
         ProjectStatus.FINAL_REVIEW,
         ProjectStatus.CANCELLED,
     },

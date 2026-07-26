@@ -49,7 +49,8 @@ class Settings(BaseSettings):
     redis_url: str = "redis://localhost:6379/0"
 
     openai_api_key: str | None = None
-    openai_reasoning_model: str = "gpt-4o"
+    # Director / continuity / multimodal reasoning (stronger than screenplay drafting)
+    openai_reasoning_model: str = "gpt-5.5"
     openai_screenplay_model: str = "gpt-4o"
     openai_transcription_model: str = "whisper-1"
 

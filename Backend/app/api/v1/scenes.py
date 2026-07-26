@@ -1,15 +1,22 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.database import get_db
 from app.core.errors import AppError
 from app.dependencies import get_project_for_user
 from app.domain.enums import ProjectStatus, SceneStatus
 from app.models.orm import ProjectORM, SceneORM
 from app.orchestration.engine import orchestration_engine
-from app.schemas.requests import SceneGenerateRequest, SceneRegenerateRequest
+from app.schemas.requests import (
+    SceneGenerateRequest,
+    SceneRecalibrateRequest,
+    SceneRegenerateRequest,
+    SceneReviewRequest,
+)
+from app.services.director_service import director_service
 from app.services.generation_service import generation_service
 from app.services.screenplay_service import scene_service
 
@@ -52,7 +59,7 @@ async def generate_scene(
     if not scene or scene.project_id != project.id:
         raise AppError(code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404)
 
-    if project.status != ProjectStatus.PLANNING_PRODUCTION:
+    if project.status == ProjectStatus.PLANNING_PRODUCTION:
         await orchestration_engine.transition_project(
             session,
             project,
@@ -74,14 +81,55 @@ async def generate_scene(
 @router.post("/{scene_id}/review")
 async def review_scene(
     scene_id: UUID,
+    data: SceneReviewRequest,
     project: ProjectORM = Depends(get_project_for_user),
+    session: AsyncSession = Depends(get_db),
 ) -> dict:
-    raise AppError(
-        code="NOT_IMPLEMENTED",
-        message="Director review pipeline not yet implemented.",
-        status_code=501,
-        details={"scene_id": str(scene_id)},
+    """AI Director multimodal quality review for a generated scene."""
+    review, revision_jobs = await director_service.review_scene(
+        session,
+        project,
+        scene_id,
+        generation_version=data.generation_version,
+        asset_urls=data.asset_urls,
+        transcript=data.transcript,
+        technical_metrics=data.technical_metrics,
+        notes=data.notes,
+        create_revision_jobs=data.create_revision_jobs,
     )
+    return {
+        "review": review.model_dump(mode="json"),
+        "revision_jobs": revision_jobs,
+        "policy": {
+            "director_min_score": settings.director_min_score,
+            "max_scene_revisions": settings.max_scene_revisions,
+        },
+    }
+
+
+@router.post("/{scene_id}/recalibrate")
+async def recalibrate_scene(
+    scene_id: UUID,
+    data: SceneRecalibrateRequest,
+    project: ProjectORM = Depends(get_project_for_user),
+    session: AsyncSession = Depends(get_db),
+) -> dict:
+    """Compare previous review vs revised generation and decide next action."""
+    result, revision_jobs = await director_service.recalibrate_scene(
+        session,
+        project,
+        scene_id,
+        previous_review_id=data.previous_review_id,
+        generation_version=data.generation_version,
+        asset_urls=data.asset_urls,
+        transcript=data.transcript,
+        technical_metrics=data.technical_metrics,
+        create_revision_jobs=data.create_revision_jobs,
+    )
+    return {
+        "recalibration": result.model_dump(mode="json"),
+        "revision_jobs": revision_jobs,
+    }
 
 
 @router.post("/{scene_id}/approve")
@@ -103,10 +151,15 @@ async def regenerate_scene(
     scene_id: UUID,
     data: SceneRegenerateRequest,
     project: ProjectORM = Depends(get_project_for_user),
+    session: AsyncSession = Depends(get_db),
 ) -> dict:
-    raise AppError(
-        code="NOT_IMPLEMENTED",
-        message="Revision Router regeneration not yet implemented.",
-        status_code=501,
-        details={"scene_id": str(scene_id), "preserve": data.preserve},
+    """Route director corrections into targeted generation jobs."""
+    return await director_service.regenerate_from_review(
+        session,
+        project,
+        scene_id,
+        job_types=data.job_types or None,
+        preserve=data.preserve,
+        correction_instruction=data.correction_instruction,
+        review_id=data.review_id,
     )
