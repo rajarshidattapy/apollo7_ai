@@ -2,6 +2,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from app.domain.continuity import SceneVisualPackage, ShotContinuityPlan
 from app.domain.enums import SceneStatus
 
 
@@ -11,12 +12,16 @@ class DialogueLine(BaseModel):
     text: str
     emotion: str | None = None
     start_offset_seconds: float | None = None
+    end_offset_seconds: float | None = None
+    line_id: str | None = None
 
 
 class NarrationLine(BaseModel):
     text: str
     tone: str | None = None
     start_offset_seconds: float | None = None
+    end_offset_seconds: float | None = None
+    line_id: str | None = None
 
 
 class EmotionalArc(BaseModel):
@@ -26,6 +31,8 @@ class EmotionalArc(BaseModel):
 
 
 class ShotPlan(BaseModel):
+    """Legacy lightweight shot stub — prefer ShotContinuityPlan for generation."""
+
     id: UUID
     sequence_number: int
     shot_type: str
@@ -62,9 +69,22 @@ class ScenePlan(BaseModel):
     emotional_arc: EmotionalArc
     dialogue: list[DialogueLine]
     narration: list[NarrationLine]
-    shot_plan: list[ShotPlan]
+    shot_plan: list[ShotPlan] = Field(
+        default_factory=list,
+        description="Legacy shot stubs",
+    )
+    visual_package: SceneVisualPackage | None = Field(
+        default=None,
+        description="Full continuity package: blocking, camera, beats, keyframes, audio",
+    )
     audio_direction: AudioDirection
     visual_direction: VisualDirection
     continuity_requirements: list[str]
     status: SceneStatus
     version: int
+
+    @property
+    def continuity_shots(self) -> list[ShotContinuityPlan]:
+        if self.visual_package:
+            return self.visual_package.shots
+        return []
