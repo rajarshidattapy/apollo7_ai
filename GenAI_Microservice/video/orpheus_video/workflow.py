@@ -71,17 +71,19 @@ class VideoWorkflowService:
         jobs: JobRunner,
         prompt_version: str = "video-workflow-v1",
         model_versions: dict[str, str] | None = None,
+        video_durations: tuple[int, ...] = (8, 6, 4),
         state_observer: Any | None = None,
     ):
         self.store = store
         self.characters = characters
         self.jobs = jobs
         self.prompt_version = prompt_version
+        self.video_durations = video_durations
         self.model_versions = model_versions or {
             "planner": "gpt-5.6",
             "image": "gpt-image-2",
             "transcription": "gpt-4o-transcribe",
-            "video": "veo-3.1-generate-preview",
+            "video": "sora-2-pro",
         }
         self.state_observer = state_observer
         self._global_lock = threading.RLock()
@@ -124,11 +126,16 @@ class VideoWorkflowService:
     ) -> list[CharacterDependency]:
         return [self.characters.inspect(binding) for binding in bindings]
 
-    @staticmethod
-    def _scene_records(project: dict[str, Any]) -> list[SceneRecord]:
+    def _scene_records(self, project: dict[str, Any]) -> list[SceneRecord]:
         records: list[SceneRecord] = []
         for scene in project["scene_prompts"]:
-            durations = partition_duration(float(scene["duration_seconds"])) or []
+            durations = (
+                partition_duration(
+                    float(scene["duration_seconds"]),
+                    self.video_durations,
+                )
+                or []
+            )
             scene_id = str(scene["scene_id"])
             records.append(
                 SceneRecord(
@@ -159,7 +166,11 @@ class VideoWorkflowService:
             if existing:
                 return self._replay_create(existing, payload_hash)
 
-            issues = validate_project(request.project, request.character_bindings)
+            issues = validate_project(
+                request.project,
+                request.character_bindings,
+                supported_durations=self.video_durations,
+            )
             errors = [issue for issue in issues if issue.severity == "error"]
             if errors:
                 raise WorkflowError(

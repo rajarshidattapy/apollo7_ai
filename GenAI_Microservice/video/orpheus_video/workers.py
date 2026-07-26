@@ -214,6 +214,65 @@ class VideoWorkers:
             references[binding.name] = value
         return references
 
+    @staticmethod
+    def _embedded_references(
+        project: dict[str, Any],
+        *,
+        scene_id: str,
+    ) -> dict[str, tuple[bytes, str]]:
+        scene = next(
+            (
+                item
+                for item in project.get("scene_prompts") or []
+                if str(item.get("scene_id")) == scene_id
+            ),
+            {},
+        )
+        wanted = {
+            str(value) for value in scene.get("reference_asset_ids") or []
+        }
+        references: dict[str, tuple[bytes, str]] = {}
+        for item in project.get("reference_assets") or []:
+            entity_id = str(item.get("entity_id") or "")
+            if not entity_id or entity_id not in wanted:
+                continue
+            encoded = str(item.get("data_base64") or "")
+            try:
+                value = base64.b64decode(encoded, validate=True)
+            except ValueError as error:
+                raise RuntimeError(
+                    f"Embedded reference {entity_id} is invalid"
+                ) from error
+            if not value or len(value) > 20 * 1024 * 1024:
+                raise RuntimeError(
+                    f"Embedded reference {entity_id} has an invalid size"
+                )
+            expected = str(item.get("sha256") or "")
+            if expected and sha256_bytes(value) != expected:
+                raise RuntimeError(
+                    f"Embedded reference checksum mismatch for {entity_id}"
+                )
+            label = (
+                f"authoritative {item.get('kind') or 'world'} reference for "
+                f"{item.get('name') or entity_id}"
+            )
+            references[entity_id] = (value, label)
+        return references
+
+    @staticmethod
+    def _bounded_references(
+        pairs: list[tuple[bytes, str]],
+        *,
+        required_tail: tuple[bytes, str] | None = None,
+    ) -> tuple[list[bytes], list[str]]:
+        values = pairs[: 11 if required_tail else 12]
+        if required_tail is not None:
+            values.append(required_tail)
+        return (
+            [value for value, _ in values],
+            [label for _, label in values],
+        )
+
     def preprocess(self, job_id: str) -> JobState:
         paths = self._paths(job_id)
         project = read_json(paths.source)
@@ -221,7 +280,10 @@ class VideoWorkers:
             job_id, self._mark_image_generation
         )
         try:
-            base = build_base_plan(project)
+            base = build_base_plan(
+                project,
+                supported_durations=self.workflow.video_durations,
+            )
             plan = base
             provider_events: list[ProviderEvent] = []
             if self.planner is not None:
@@ -244,6 +306,13 @@ class VideoWorkers:
                         )
                     )
             references_by_name = self._character_references(state, paths)
+            project_references = {
+                scene.scene_id: self._embedded_references(
+                    project,
+                    scene_id=scene.scene_id,
+                )
+                for scene in plan.scenes
+            }
             generated_assets: dict[str, AssetRecord] = {}
             scene_asset_ids: dict[str, list[str]] = {}
             previous_scene_boundary: bytes | None = None
@@ -253,18 +322,26 @@ class VideoWorkers:
                 first_shot = scene.shots[0]
                 start_id = f"{scene.scene_id}-start"
                 start_references = [
-                    references_by_name[name]
+                    (
+                        references_by_name[name],
+                        f"authoritative angle grid for character {name}",
+                    )
                     for name in first_shot.characters_present
                     if name in references_by_name
                 ]
-                start_labels = [
-                    f"authoritative angle grid for character {name}"
-                    for name in first_shot.characters_present
-                    if name in references_by_name
-                ]
+                start_references.extend(
+                    project_references[scene.scene_id].values()
+                )
+                required_tail = None
                 if previous_scene_boundary is not None:
-                    start_references.append(previous_scene_boundary)
-                    start_labels.append("preceding scene boundary for continuity")
+                    required_tail = (
+                        previous_scene_boundary,
+                        "preceding scene boundary for continuity",
+                    )
+                start_values, start_labels = self._bounded_references(
+                    start_references,
+                    required_tail=required_tail,
+                )
                 start_prompt = image_prompt(
                     plan=plan,
                     scene=scene,
@@ -276,7 +353,7 @@ class VideoWorkers:
                 )
                 start, start_event = self._generate_image(
                     prompt=start_prompt,
-                    references=start_references,
+                    references=start_values,
                     scene_id=scene.scene_id,
                     shot_id=first_shot.shot_id,
                     operation="generate_start_frame",
@@ -303,15 +380,23 @@ class VideoWorkers:
                         else f"{scene.scene_id}-boundary-{index + 1}"
                     )
                     character_refs = [
-                        references_by_name[name]
+                        (
+                            references_by_name[name],
+                            f"authoritative angle grid for character {name}",
+                        )
                         for name in shot.characters_present
                         if name in references_by_name
                     ]
-                    reference_labels = [
-                        f"authoritative angle grid for character {name}"
-                        for name in shot.characters_present
-                        if name in references_by_name
-                    ]
+                    character_refs.extend(
+                        project_references[scene.scene_id].values()
+                    )
+                    reference_values, reference_labels = self._bounded_references(
+                        character_refs,
+                        required_tail=(
+                            prior,
+                            "approved prior boundary for this shot",
+                        ),
+                    )
                     end_prompt = image_prompt(
                         plan=plan,
                         scene=scene,
@@ -319,15 +404,11 @@ class VideoWorkers:
                         boundary="end",
                     )
                     end_prompt = self._label_references(
-                        end_prompt,
-                        [
-                            *reference_labels,
-                            "approved prior boundary for this shot",
-                        ],
+                        end_prompt, reference_labels
                     )
                     generated, generated_event = self._generate_image(
                         prompt=end_prompt,
-                        references=[*character_refs, prior],
+                        references=reference_values,
                         scene_id=scene.scene_id,
                         shot_id=shot.shot_id,
                         operation="generate_end_frame",
@@ -403,26 +484,39 @@ class VideoWorkers:
             if item.shot_id == asset.shot_id
         )
         references_by_name = self._character_references(state, paths)
-        references = [
-            references_by_name[name]
+        project = read_json(paths.source)
+        reference_pairs = [
+            (
+                references_by_name[name],
+                f"authoritative angle grid for character {name}",
+            )
             for name in shot.characters_present
             if name in references_by_name
         ]
-        reference_labels = [
-            f"authoritative angle grid for character {name}"
-            for name in shot.characters_present
-            if name in references_by_name
-        ]
-        references.append(
-            self.store.resolve_asset(job_id, asset.current.storage_path).read_bytes()
+        reference_pairs.extend(
+            self._embedded_references(
+                project,
+                scene_id=scene_id,
+            ).values()
         )
-        reference_labels.append("current boundary image being revised")
+        required_tail = (
+            self.store.resolve_asset(
+                job_id, asset.current.storage_path
+            ).read_bytes(),
+            "current boundary image being revised",
+        )
         reference_path = request.get("reference_path")
         if reference_path:
-            references.append(
-                self.store.resolve_asset(job_id, reference_path).read_bytes()
+            reference_pairs.append(
+                (
+                    self.store.resolve_asset(job_id, reference_path).read_bytes(),
+                    "optional user-supplied revision reference",
+                )
             )
-            reference_labels.append("optional user-supplied revision reference")
+        references, reference_labels = self._bounded_references(
+            reference_pairs,
+            required_tail=required_tail,
+        )
         boundary = "start" if asset.kind == "start_frame" else "end"
         prompt = image_prompt(
             plan=state.normalized_plan,
@@ -568,7 +662,9 @@ class VideoWorkers:
                 )
                 attempt_events.append(
                     self._event(
-                        provider="gemini",
+                        provider=getattr(
+                            self.videos, "provider_name", "video_provider"
+                        ),
                         operation="generate_shot_video",
                         model=generated_video.model,
                         request_id=generated_video.request_id,
@@ -594,6 +690,17 @@ class VideoWorkers:
                 [prior_outputs[shot.shot_id] for shot in scene_plan.shots],
                 scene_candidate,
             )
+            editorial_target = float(
+                scene_plan.editorial_target_duration_seconds
+            )
+            if editorial_target < float(scene_plan.duration_seconds):
+                conformed_scene = attempt_root / "scene-editorial.mp4"
+                self._normalize_video(
+                    scene_candidate,
+                    conformed_scene,
+                    editorial_target,
+                )
+                scene_candidate = conformed_scene
             if scene_record.audio_asset_id:
                 audio = state.assets[scene_record.audio_asset_id].current
                 with_audio = attempt_root / "scene-with-audio.mp4"
@@ -932,7 +1039,7 @@ class VideoWorkers:
 
     @staticmethod
     def _normalize_video(
-        source: Path, target: Path, duration_seconds: int
+        source: Path, target: Path, duration_seconds: float
     ) -> None:
         run_ffmpeg(
             [

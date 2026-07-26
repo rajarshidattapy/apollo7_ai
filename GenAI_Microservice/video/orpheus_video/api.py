@@ -46,6 +46,7 @@ from .models import (
 from .providers import (
     GeminiVeoProvider,
     OpenAIProvider,
+    OpenAISoraProvider,
     ProviderServiceError,
 )
 from .storage import DatabricksWorkflowStore, WorkflowStore
@@ -145,8 +146,9 @@ def create_app(
                 "planner": runtime.openai_model,
                 "image": runtime.openai_image_model,
                 "transcription": runtime.transcription_model,
-                "video": runtime.gemini_video_model,
+                "video": runtime.video_model,
             },
+            video_durations=runtime.video_durations,
             state_observer=state_observer,
         )
 
@@ -245,20 +247,47 @@ def create_app(
             )
         return application.state.provider
 
-    def video_provider() -> GeminiVeoProvider:
+    def video_provider() -> GeminiVeoProvider | OpenAISoraProvider:
         if application.state.video_provider is None:
-            key = os.getenv("GEMINI_API_KEY", "").strip()
-            if not key:
-                raise WorkflowError(
-                    "gemini_secret_unavailable",
-                    "Gemini secret is unavailable.",
-                    status_code=503,
-                    retryable=True,
+            if runtime.video_generation_provider == "sora":
+                key = os.getenv("OPENAI_API_KEY", "").strip()
+                if not key:
+                    raise WorkflowError(
+                        "openai_secret_unavailable",
+                        "OpenAI secret is unavailable.",
+                        status_code=503,
+                        retryable=True,
+                    )
+                application.state.video_provider = OpenAISoraProvider(
+                    api_key=key,
+                    model=runtime.openai_video_model,
+                    size=runtime.openai_video_size,
+                    poll_seconds=runtime.video_poll_seconds,
+                    timeout_seconds=runtime.video_timeout_seconds,
+                    use_input_reference=(
+                        runtime.openai_video_use_input_reference
+                    ),
                 )
-            application.state.video_provider = GeminiVeoProvider(
-                api_key=key,
-                model=runtime.gemini_video_model,
-            )
+            elif runtime.video_generation_provider == "gemini":
+                key = os.getenv("GEMINI_API_KEY", "").strip()
+                if not key:
+                    raise WorkflowError(
+                        "gemini_secret_unavailable",
+                        "Gemini secret is unavailable.",
+                        status_code=503,
+                        retryable=True,
+                    )
+                application.state.video_provider = GeminiVeoProvider(
+                    api_key=key,
+                    model=runtime.gemini_video_model,
+                    poll_seconds=runtime.video_poll_seconds,
+                )
+            else:
+                raise WorkflowError(
+                    "video_provider_invalid",
+                    "VIDEO_GENERATION_PROVIDER must be sora or gemini.",
+                    status_code=503,
+                )
         return application.state.video_provider
 
     @application.middleware("http")
@@ -316,7 +345,8 @@ def create_app(
             "models": {
                 "planner": runtime.openai_model,
                 "image": runtime.openai_image_model,
-                "video": runtime.gemini_video_model,
+                "video": runtime.video_model,
+                "video_provider": runtime.video_generation_provider,
                 "transcription": runtime.transcription_model,
             },
         }
@@ -433,7 +463,7 @@ def create_app(
         return {"text": text}
 
     @application.post(
-        "/api/internal/providers/gemini/video",
+        "/api/internal/providers/video",
         include_in_schema=False,
     )
     async def proxy_video(
@@ -449,10 +479,10 @@ def create_app(
         ] = None,
     ) -> Response:
         require_worker(worker_token)
-        if duration_seconds not in {4, 6, 8}:
+        if duration_seconds not in {4, 6, 8, 12, 16, 20}:
             raise WorkflowError(
                 "provider_proxy_duration_invalid",
-                "Veo duration must be 4, 6, or 8 seconds.",
+                "Video duration must be 4, 6, 8, 12, 16, or 20 seconds.",
                 status_code=422,
             )
         try:
@@ -517,6 +547,23 @@ def create_app(
         body: CreateVideoJobRequest,
         idempotency_key: Annotated[str, Header(alias="Idempotency-Key")] = "",
     ) -> JobAccepted:
+        expected_profile = (
+            "sora_2_pro"
+            if runtime.video_generation_provider == "sora"
+            else "veo_3_1"
+        )
+        requested_profile = str(
+            body.project.get("video_provider_profile") or expected_profile
+        )
+        if requested_profile != expected_profile:
+            raise WorkflowError(
+                "video_provider_profile_mismatch",
+                (
+                    f"Project requires {requested_profile}, but the video "
+                    f"service is configured for {expected_profile}."
+                ),
+                status_code=409,
+            )
         return await asyncio.to_thread(
             workflow.create, body, idempotency_key=idempotency_key
         )

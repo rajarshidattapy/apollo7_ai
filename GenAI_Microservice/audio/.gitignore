@@ -1,5 +1,7 @@
+.env
+.local-audio-volume/
+*.egg-info/
 out/
 cache/
 projects/  # cloned-voice maps: tied to one ElevenLabs account, and they are user voices
-.env
 __pycache__/

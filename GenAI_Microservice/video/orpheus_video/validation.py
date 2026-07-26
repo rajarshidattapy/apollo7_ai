@@ -9,8 +9,11 @@ from .models import CharacterBinding, ValidationIssue
 SUPPORTED_VEO_DURATIONS = (8, 6, 4)
 
 
-def partition_duration(duration: float) -> list[int] | None:
-    """Return the fewest exact Veo clips, preferring longer clips first."""
+def partition_duration(
+    duration: float,
+    supported_durations: tuple[int, ...] = SUPPORTED_VEO_DURATIONS,
+) -> list[int] | None:
+    """Return the fewest exact provider clips, preferring longer clips first."""
     if duration <= 0 or not math.isclose(duration, round(duration), abs_tol=1e-6):
         return None
     target = int(round(duration))
@@ -18,7 +21,7 @@ def partition_duration(duration: float) -> list[int] | None:
     def solve(remaining: int, current: list[int]) -> list[int] | None:
         if remaining == 0:
             return current
-        for value in SUPPORTED_VEO_DURATIONS:
+        for value in supported_durations:
             if value <= remaining:
                 result = solve(remaining - value, [*current, value])
                 if result is not None:
@@ -35,6 +38,8 @@ def _duplicates(values: list[str]) -> set[str]:
 def validate_project(
     project: dict[str, Any],
     bindings: list[CharacterBinding],
+    *,
+    supported_durations: tuple[int, ...] = SUPPORTED_VEO_DURATIONS,
 ) -> list[ValidationIssue]:
     issues: list[ValidationIssue] = []
 
@@ -182,7 +187,13 @@ def validate_project(
                 "Scene duration must be positive",
             )
             continue
-        if partition_duration(float(duration)) is None:
+        if (
+            partition_duration(
+                float(duration),
+                supported_durations,
+            )
+            is None
+        ):
             error(
                 "unsupported_scene_duration",
                 f"{path}.duration_seconds",

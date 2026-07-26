@@ -1,84 +1,41 @@
-# audio — script → narrated audio + captions
+# Orpheus Audio
 
-Takes a screenplay (structured JSON or plain prose), renders every line in a cast voice,
-lays a ducked background bed under it, and exports the mix with caption timings.
-Design notes live in [`docs/prd.md`](docs/prd.md).
+This service implements the backend's existing `POST /api/audio/render` and
+scoped `/out/...` asset contract with ElevenLabs Text to Dialogue and Music.
+It produces a dialogue-forward final mix plus deterministic SRT timing and a
+cue sheet for cinematic shorts.
 
-## Setup
-
-```bash
-cd GenAI_Microservice
-pip install -r requirements.txt
-```
-
-Create `audio/.env`:
-
-```ini
-ELEVEN_LABS_API_KEY=sk_...       # required — TTS, sound effects, voice cloning
-OPENAI_API_KEY=sk-...            # optional — script understanding + sound design
-OPENAI_MODEL=gpt-4o-mini         # optional
-ELEVEN_MODEL=eleven_multilingual_v2   # optional; eleven_v3 for inline emotion tags
-```
-
-Without `OPENAI_API_KEY` the pipeline still runs: it falls back to a `Name: line` parser
-and a single background bed. Without `ELEVEN_LABS_API_KEY` nothing renders.
-
-## Run
+Copy `.env.example` to an ignored `.env`, install the package, and run:
 
 ```bash
-cd audio
-python -m uvicorn api:app --port 8002 --reload
+uv pip install -e .
+set -a
+source .env
+set +a
+orpheus-audio
 ```
 
-Open <http://localhost:8002>. Then:
+The service requires `ffmpeg` and `ffprobe`. Keep `ELEVENLABS_API_KEY` inside
+this service only. The Orpheus backend receives `AUDIO_SERVICE_TOKEN`, never the
+provider key.
 
-1. **Generate** — script → title, summary, mood, background, and the cast. No audio is
-   billed at this step.
-2. **Record** (optional) — 🎙 on a cast card clones that character's voice from a
-   recording. Leave it and they keep the library voice matched to their inferred
-   gender/age/accent. Needs `localhost` or https — browsers won't grant a mic otherwise.
-3. **Render** — audio + captions + SRT + image cue sheet, written to `out/`.
+`ELEVENLABS_VOICE_MAP_JSON` is the production voice lock. Map approved fictional
+character names to licensed or generated ElevenLabs voice IDs. Voice cloning is
+outside this service and must not be used without documented consent.
 
-Editing the script clears the cast and disables Render — generate again, so a recording
-can't end up attached to a character the new script no longer has.
+## Databricks deployment
 
-## API
-
-| | |
-|---|---|
-| `GET /api/audio/health` | which keys and models are live |
-| `POST /api/audio/analyze` | `{script, project_id}` → scene + cast, no TTS |
-| `POST /api/audio/render` | `{script, project_id, scene?, music?}` → audio, captions, cue sheet |
-| `POST /api/voices/clone` | multipart: `project_id, character_name, consent, audio` |
-| `GET /api/voices/{project_id}` | this project's character → voice map |
-| `DELETE /api/voices/{project_id}/{character_name}` | drop the clone, back to a library voice |
-
-`project_id` scopes recorded voices. Pass the `scene` from `/analyze` back to `/render`
-so the cast you recorded against is the cast that gets rendered.
-
-## Directories
-
-| | |
-|---|---|
-| `out/` | rendered `.wav` / `.srt` / `.json` per job — disposable |
-| `cache/` | voice bank, generated SFX, and per-line TTS — disposable, but deleting it re-bills |
-| `projects/` | cloned-voice maps. **Not** disposable: losing one means re-cloning every character |
-
-All three are created on demand and git-ignored.
-
-## Tests
+After rotating the provider key, validate the bundle with the existing backend
+and deployment service-principal application IDs plus the Audio App's
+application ID:
 
 ```bash
-cd audio
-python test_pipeline.py     # offline: mixing, ducking, loudness, casting, caching
+databricks bundle validate --strict -t dev \
+  --var trusted_backend_service_principal_name=<backend-application-id> \
+  --var deployment_service_principal_name=<deployer-application-id> \
+  --var app_service_principal_name=<audio-app-application-id>
 ```
 
-No network, no keys, no framework — asserts only. `ok` means it passed.
-
-## Notes
-
-- Pure stdlib audio (`wave` + `audioop`), no ffmpeg or pydub. `audioop` is gone in
-  Python 3.13 — this needs **3.11/3.12** until it's swapped for numpy.
-- TTS is cached per `(model, voice, text, settings)`, so re-rendering after recording one
-  voice only re-renders that character's lines.
-- Voice cloning wants 1–2 minutes of clean speech in one room, one mic. 15 s is the floor.
+Store `elevenlabs_api_key` and a random `audio_service_token` in the generated
+`orpheus_audio_secrets` scope, then deploy. The backend receives only the
+internal token and the private Audio App URL.

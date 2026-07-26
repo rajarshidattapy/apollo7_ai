@@ -34,6 +34,7 @@ class DatabricksProviderProxy:
         proxy_url: str,
         app_name: str,
         worker_token: str,
+        video_model: str = "sora-2-pro",
         authenticator: DatabricksAppAuthenticator | None = None,
     ):
         if not proxy_url.startswith("https://"):
@@ -43,7 +44,7 @@ class DatabricksProviderProxy:
         self.proxy_url = proxy_url.rstrip("/")
         self.worker_token = worker_token.strip()
         self.authenticator = authenticator or DatabricksAppAuthenticator(app_name)
-        self.model = "veo-3.1-generate-preview"
+        self.model = video_model
         self.image_model = "gpt-image-2"
         self.planner_model = "gpt-5.6"
 
@@ -177,7 +178,7 @@ class DatabricksProviderProxy:
             for index, value in enumerate(character_images[:3])
         )
         response = httpx.post(
-            f"{self.proxy_url}/api/internal/providers/gemini/video",
+            f"{self.proxy_url}/api/internal/providers/video",
             headers=self._headers(),
             data={
                 "prompt": prompt,
@@ -205,6 +206,9 @@ class ProxyVideoAdapter:
     def __init__(self, proxy: DatabricksProviderProxy):
         self.proxy = proxy
         self.model = proxy.model
+        self.provider_name = (
+            "openai" if proxy.model.startswith("sora-") else "gemini"
+        )
 
     def generate(self, **kwargs: Any) -> GeneratedVideo:
         return self.proxy.generate_video(**kwargs)

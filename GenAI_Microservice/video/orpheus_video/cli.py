@@ -8,7 +8,7 @@ from typing import Any
 
 from .adapters import CharacterServiceClient, DatabricksAppAuthenticator
 from .jobs import DatabricksJobRunner, RecordingJobRunner
-from .providers import GeminiVeoProvider, OpenAIProvider
+from .providers import GeminiVeoProvider, OpenAIProvider, OpenAISoraProvider
 from .proxy import DatabricksProviderProxy
 from .storage import WorkflowStore
 from .telemetry import SparkDeltaObserver
@@ -50,7 +50,16 @@ def _common_parser(description: str) -> argparse.ArgumentParser:
     parser.add_argument("--planner-model", default="gpt-5.6")
     parser.add_argument("--image-model", default="gpt-image-2")
     parser.add_argument("--transcription-model", default="gpt-4o-transcribe")
-    parser.add_argument("--video-model", default="veo-3.1-generate-preview")
+    parser.add_argument(
+        "--video-provider", choices=("sora", "gemini"), default="sora"
+    )
+    parser.add_argument("--video-model", default="sora-2-pro")
+    parser.add_argument("--video-size", default="1920x1080")
+    parser.add_argument(
+        "--video-use-input-reference",
+        action="store_true",
+        help="Use the approved first frame with Sora (non-human images only).",
+    )
     return parser
 
 
@@ -78,6 +87,11 @@ def _runtime(args: argparse.Namespace) -> VideoWorkers:
             "transcription": args.transcription_model,
             "video": args.video_model,
         },
+        video_durations=(
+            (20, 16, 12, 8, 4)
+            if args.video_provider == "sora"
+            else (8, 6, 4)
+        ),
         state_observer=(
             SparkDeltaObserver(
                 jobs_table=args.jobs_table,
@@ -94,6 +108,7 @@ def _runtime(args: argparse.Namespace) -> VideoWorkers:
             worker_token=_load_secret(
                 args.secret_scope, args.worker_token_key
             ),
+            video_model=args.video_model,
         )
         planner = proxy
         images = proxy
@@ -101,10 +116,9 @@ def _runtime(args: argparse.Namespace) -> VideoWorkers:
         videos = proxy.video_adapter()
     else:
         openai_key = os.getenv("OPENAI_API_KEY", "").strip()
-        gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-        if not openai_key or not gemini_key:
+        if not openai_key:
             raise RuntimeError(
-                "Direct local execution requires OPENAI_API_KEY and GEMINI_API_KEY"
+                "Direct local execution requires OPENAI_API_KEY"
             )
         planner = OpenAIProvider(
             api_key=openai_key,
@@ -114,9 +128,22 @@ def _runtime(args: argparse.Namespace) -> VideoWorkers:
         )
         images = planner
         transcriber = planner
-        videos = GeminiVeoProvider(
-            api_key=gemini_key, model=args.video_model
-        )
+        if args.video_provider == "sora":
+            videos = OpenAISoraProvider(
+                api_key=openai_key,
+                model=args.video_model,
+                size=args.video_size,
+                use_input_reference=args.video_use_input_reference,
+            )
+        else:
+            gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
+            if not gemini_key:
+                raise RuntimeError(
+                    "Gemini video generation requires GEMINI_API_KEY"
+                )
+            videos = GeminiVeoProvider(
+                api_key=gemini_key, model=args.video_model
+            )
     return VideoWorkers(
         workflow=workflow,
         store=store,

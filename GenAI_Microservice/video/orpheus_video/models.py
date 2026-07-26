@@ -142,6 +142,7 @@ class NormalizedScenePlan(BaseModel):
     sequence_number: int
     title: str
     duration_seconds: float
+    editorial_target_duration_seconds: float
     location: str
     dialogue: str = ""
     narration: str = ""

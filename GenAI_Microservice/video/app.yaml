@@ -35,6 +35,16 @@ env:
     value: gpt-image-2
   - name: OPENAI_TRANSCRIPTION_MODEL
     value: gpt-4o-transcribe
+  - name: VIDEO_GENERATION_PROVIDER
+    value: sora
+  - name: OPENAI_VIDEO_MODEL
+    value: sora-2-pro
+  - name: OPENAI_VIDEO_SIZE
+    value: 1920x1080
+  # Sora currently rejects input images containing human faces. Enable only
+  # for productions whose approved first frames are non-human.
+  - name: OPENAI_VIDEO_USE_INPUT_REFERENCE
+    value: "false"
   - name: GEMINI_VIDEO_MODEL
     value: veo-3.1-generate-preview
   - name: VIDEO_PROMPT_VERSION

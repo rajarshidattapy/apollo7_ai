@@ -73,6 +73,21 @@ targets:
       character_app_name: orpheus-character-dev
       provider_proxy_app_name: orpheus-video-dev
       reconciliation_pause_status: PAUSED
+  cinematic:
+    mode: development
+    workspace:
+      host: https://dbc-57c280f1-cc03.cloud.databricks.com
+    variables:
+      catalog_name: orpheus_ai_dev
+      schema_name: cinematic_video_generation
+      volume_name: cinematic_video_assets
+      app_name: orpheus-cinematic-video
+      video_secret_scope_name: orpheus_cinematic_video_secrets
+      character_app_name: orpheus-character-dev
+      character_service_url: https://orpheus-character-dev-7474659656753739.aws.databricksapps.com
+      provider_proxy_app_name: orpheus-cinematic-video
+      provider_proxy_url: https://orpheus-cinematic-video-7474659656753739.aws.databricksapps.com
+      reconciliation_pause_status: PAUSED
   prod:
     mode: production
     variables:
