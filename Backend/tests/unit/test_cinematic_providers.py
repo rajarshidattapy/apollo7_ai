@@ -36,10 +36,11 @@ def shot() -> ShotSpec:
     )
 
 
-def test_removed_local_mode_fails_closed() -> None:
+def test_non_openai_mode_fails_closed() -> None:
     registry = CinematicProviderRegistry(
         Settings(
-            database_url="postgresql+asyncpg://unused", cinematic_media_mode="local"
+            database_url="postgresql+asyncpg://unused",
+            cinematic_media_mode="unsupported",
         )
     )
 

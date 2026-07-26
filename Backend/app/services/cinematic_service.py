@@ -846,12 +846,6 @@ class CinematicProductionService:
                 ArtifactKind.VISUAL_BIBLE,
             )
         )
-        if self.settings.cinematic_media_mode == "local":
-            raise AppError(
-                code="LOCAL_SIMULATOR_REMOVED",
-                message="Local simulation has been removed; configure OPENAI_API_KEY.",
-                status_code=503,
-            )
         if self.settings.cinematic_media_mode == "openai":
             self._require_service_resources("OPENAI_API_KEY")
         else:
@@ -1517,12 +1511,6 @@ class CinematicProductionService:
         project: ProjectORM,
         world: WorldDraft,
     ) -> None:
-        if self.settings.cinematic_media_mode == "local":
-            raise AppError(
-                code="LOCAL_SIMULATOR_REMOVED",
-                message="Local simulation has been removed; configure OPENAI_API_KEY.",
-                status_code=503,
-            )
         if self.settings.cinematic_media_mode == "openai":
             self._require_service_resources("OPENAI_API_KEY")
         else:
