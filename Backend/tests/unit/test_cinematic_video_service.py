@@ -3,6 +3,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+
 from app.config import Settings
 from app.domain.production import (
     CharacterSpec,
@@ -14,7 +15,9 @@ from app.domain.production import (
 from app.integrations.media_service.cinematic_video_service import (
     CinematicVideoServiceClient,
     CinematicVideoServiceCompiler,
-    partition_veo_duration,
+    ProviderTrim,
+    VideoServicePackage,
+    partition_provider_duration,
     provider_duration,
 )
 from app.services.cinematic_service import CinematicProductionService
@@ -75,7 +78,13 @@ def package(*, character_ready: bool):
         )
         for index, beat in enumerate(script.beats, start=1)
     ]
-    return CinematicVideoServiceCompiler().compile(
+    return CinematicVideoServiceCompiler(
+        Settings(
+            database_url="postgresql+asyncpg://unused",
+            cinematic_media_mode="openai",
+            openai_api_key="test-key",
+        )
+    ).compile(
         project_id=uuid4(),
         title=create.title,
         script=script,
@@ -95,38 +104,37 @@ def package(*, character_ready: bool):
     ("target", "generated", "segments"),
     [
         (4, 4, [4]),
-        (6, 6, [6]),
+        (6, 8, [8]),
         (8, 8, [8]),
-        (9, 10, [6, 4]),
-        (12, 12, [8, 4]),
+        (9, 12, [12]),
+        (12, 12, [12]),
     ],
 )
-def test_provider_duration_compiles_to_exact_veo_segments(
+def test_provider_duration_compiles_to_exact_sora_segments(
     target: float,
     generated: int,
     segments: list[int],
 ) -> None:
     assert provider_duration(target) == generated
-    assert partition_veo_duration(generated) == segments
+    assert partition_provider_duration(generated) == segments
 
 
-def test_compiler_exposes_character_blocker_and_45_second_trim_plan() -> None:
+def test_openai_compiler_needs_no_character_microservice_job() -> None:
     value = package(character_ready=False)
 
-    assert value.ready is False
-    assert value.blockers == [
-        "The Protagonist needs an approved character-service job."
-    ]
+    assert value.ready is True
+    assert value.blockers == []
     assert value.target_duration_seconds == 45
-    assert value.generation_duration_seconds == 50
-    assert all(item.generated_duration_seconds == 10 for item in value.trim_plan)
-    assert all(item.trim_tail_seconds == 1 for item in value.trim_plan)
-    assert value.request["project"]["total_frames"] == 50 * 24
+    assert value.generation_duration_seconds == 60
+    assert all(item.generated_duration_seconds == 12 for item in value.trim_plan)
+    assert all(item.trim_tail_seconds == 3 for item in value.trim_plan)
+    assert value.request["project"]["total_frames"] == 60 * 24
     assert len(value.request["project"]["location_bible"]) == 1
     assert len(value.request["project"]["prop_bible"]) == 1
-    assert value.request["project"]["scene_prompts"][0][
-        "reference_asset_ids"
-    ] == ["loc_primary", "prop_story_token"]
+    assert value.request["project"]["scene_prompts"][0]["reference_asset_ids"] == [
+        "loc_primary",
+        "prop_story_token",
+    ]
 
 
 @pytest.mark.asyncio
@@ -138,7 +146,7 @@ async def test_video_service_client_submits_compiled_contract_with_auth() -> Non
         assert request.headers["Authorization"] == "Bearer service-token"
         assert request.headers["Idempotency-Key"] == "project:storyboard:1"
         body = json.loads(request.content)
-        assert body["project"]["total_duration_seconds"] == 50
+        assert body["project"]["total_duration_seconds"] == 60
         assert len(body["character_bindings"]) == 1
         return httpx.Response(
             202,
@@ -151,6 +159,7 @@ async def test_video_service_client_submits_compiled_contract_with_auth() -> Non
     client = CinematicVideoServiceClient(
         Settings(
             database_url="postgresql+asyncpg://unused",
+            cinematic_media_mode="services",
             media_service_base_url="https://video.example",
             media_service_token="service-token",
         ),
@@ -162,6 +171,84 @@ async def test_video_service_client_submits_compiled_contract_with_auth() -> Non
     )
 
     assert response["job_id"] == "video-job-1"
+
+
+@pytest.mark.asyncio
+async def test_openai_video_client_submits_polls_and_downloads_sora() -> None:
+    clip = b"openai-mp4"
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer test-openai-key"
+        if request.method == "POST":
+            assert request.url.path == "/v1/videos"
+            assert b'name="model"' in request.content
+            assert b"sora-2-pro" in request.content
+            return httpx.Response(
+                200,
+                json={"id": "video_123", "status": "queued"},
+            )
+        if request.url.path.endswith("/content"):
+            return httpx.Response(
+                200,
+                content=clip,
+                headers={"content-type": "video/mp4"},
+            )
+        return httpx.Response(
+            200,
+            json={"id": "video_123", "status": "completed", "progress": 100},
+        )
+
+    runtime = Settings(
+        database_url="postgresql+asyncpg://unused",
+        cinematic_media_mode="openai",
+        openai_api_key="test-openai-key",
+    )
+    client = CinematicVideoServiceClient(
+        runtime,
+        transport=httpx.MockTransport(handler),
+    )
+    value = VideoServicePackage(
+        provider_id="sora_2_pro",
+        ready=True,
+        request={
+            "project": {
+                "scene_prompts": [
+                    {
+                        "scene_id": "shot_001",
+                        "sequence_number": 1,
+                        "video_prompt": "A lighthouse at dawn.",
+                        "negative_prompt": "text",
+                    }
+                ]
+            }
+        },
+        trim_plan=[
+            ProviderTrim(
+                shot_id="shot_001",
+                target_duration_seconds=4,
+                generated_duration_seconds=4,
+                provider_segments=[4],
+                trim_tail_seconds=0,
+            )
+        ],
+        target_duration_seconds=4,
+        generation_duration_seconds=4,
+    )
+
+    accepted = await client.create_job(value, idempotency_key="ignored")
+    state = await client.status(
+        accepted["job_id"],
+        openai_videos=accepted["openai_videos"],
+    )
+    content, mime = await client.asset(
+        job_id=accepted["job_id"],
+        asset_id="openai-master",
+        openai_videos=state["openai_videos"],
+    )
+
+    assert state["status"] == "completed"
+    assert content == clip
+    assert mime == "video/mp4"
 
 
 def test_generation_purpose_enum_remains_compatible_with_service_tasks() -> None:

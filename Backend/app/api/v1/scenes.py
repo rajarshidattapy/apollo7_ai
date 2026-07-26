@@ -57,7 +57,9 @@ async def generate_scene(
 ) -> dict:
     scene = await session.get(SceneORM, scene_id)
     if not scene or scene.project_id != project.id:
-        raise AppError(code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404)
+        raise AppError(
+            code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404
+        )
 
     if project.status == ProjectStatus.PLANNING_PRODUCTION:
         await orchestration_engine.transition_project(
@@ -74,7 +76,9 @@ async def generate_scene(
     )
     return {
         "scene_id": str(scene_id),
-        "jobs": [{"id": str(j.id), "job_type": j.job_type, "status": j.status} for j in jobs],
+        "jobs": [
+            {"id": str(j.id), "job_type": j.job_type, "status": j.status} for j in jobs
+        ],
     }
 
 
@@ -140,7 +144,9 @@ async def approve_scene(
 ) -> dict:
     scene = await session.get(SceneORM, scene_id)
     if not scene or scene.project_id != project.id:
-        raise AppError(code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404)
+        raise AppError(
+            code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404
+        )
     scene.status = SceneStatus.APPROVED
     await session.flush()
     return {"scene_id": str(scene_id), "status": scene.status}

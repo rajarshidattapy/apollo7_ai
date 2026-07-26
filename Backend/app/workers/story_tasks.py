@@ -67,10 +67,8 @@ async def run_cinematic_orchestration(
     from app.services.cinematic_service import cinematic_production_service
 
     project_uuid = UUID(project_id)
-    owner_uuid = UUID(owner_id)
     deadline = (
-        asyncio.get_running_loop().time()
-        + settings.cinematic_orchestrator_max_seconds
+        asyncio.get_running_loop().time() + settings.cinematic_orchestrator_max_seconds
     )
     while asyncio.get_running_loop().time() < deadline:
         async with AsyncSessionLocal() as session:
@@ -78,7 +76,7 @@ async def run_cinematic_orchestration(
                 snapshot = await cinematic_production_service.sync(
                     session,
                     project_uuid,
-                    owner_uuid,
+                    owner_id,
                 )
                 await session.commit()
             except Exception:

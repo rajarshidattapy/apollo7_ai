@@ -8,7 +8,11 @@ from app.domain.enums import OutputFormat, ProjectStatus
 from app.domain.project import CreativePreferences
 from app.models.orm import ProjectORM, WorkflowRunORM
 from app.orchestration.engine import orchestration_engine
-from app.schemas.common import ProjectCreateRequest, ProjectResponse, ProjectUpdateRequest
+from app.schemas.common import (
+    ProjectCreateRequest,
+    ProjectResponse,
+    ProjectUpdateRequest,
+)
 
 
 def _to_response(project: ProjectORM) -> ProjectResponse:
@@ -86,6 +90,9 @@ class ProjectService:
         if data.creative_preferences is not None:
             project.creative_preferences = data.creative_preferences.model_dump()
         await session.flush()
+        # ``updated_at`` is maintained by Postgres.  Refresh it explicitly so
+        # response serialization never triggers implicit async I/O.
+        await session.refresh(project)
         return _to_response(project)
 
     async def start_run(
@@ -112,7 +119,11 @@ class ProjectService:
             )
         run = await session.get(WorkflowRunORM, project.current_workflow_run_id)
         if not run:
-            raise AppError(code="WORKFLOW_NOT_FOUND", message="Workflow run not found.", status_code=404)
+            raise AppError(
+                code="WORKFLOW_NOT_FOUND",
+                message="Workflow run not found.",
+                status_code=404,
+            )
         await orchestration_engine.cancel_workflow(session, project, run)
         await session.flush()
         return _to_response(project)
@@ -132,7 +143,9 @@ class ProjectService:
         )
         project = result.scalar_one_or_none()
         if not project:
-            raise AppError(code="PROJECT_NOT_FOUND", message="Project not found.", status_code=404)
+            raise AppError(
+                code="PROJECT_NOT_FOUND", message="Project not found.", status_code=404
+            )
         return project
 
 

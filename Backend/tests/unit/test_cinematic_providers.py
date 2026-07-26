@@ -36,27 +36,24 @@ def shot() -> ShotSpec:
     )
 
 
-def test_local_mode_routes_without_paid_provider_access() -> None:
-    registry = CinematicProviderRegistry(
-        Settings(
-            database_url="postgresql+asyncpg://unused", cinematic_media_mode="local"
-        )
-    )
-
-    route = registry.route_video(shot(), GenerationPurpose.PREVIEW)
-
-    assert route.provider_id == "local_simulator"
-    assert route.purpose == "preview"
-
-
-def test_services_mode_reports_configuration_and_routes_veo() -> None:
+def test_non_openai_mode_fails_closed() -> None:
     registry = CinematicProviderRegistry(
         Settings(
             database_url="postgresql+asyncpg://unused",
-            cinematic_media_mode="services",
-            media_service_base_url="https://media.example",
-            media_service_token="service-token",
-            cinematic_worker_proxy_token="secret",
+            cinematic_media_mode="unsupported",
+        )
+    )
+
+    with pytest.raises(RuntimeError, match="Only CINEMATIC_MEDIA_MODE=openai"):
+        registry.route_video(shot(), GenerationPurpose.PREVIEW)
+
+
+def test_openai_mode_reports_only_openai_capabilities_and_routes_sora() -> None:
+    registry = CinematicProviderRegistry(
+        Settings(
+            database_url="postgresql+asyncpg://unused",
+            cinematic_media_mode="openai",
+            openai_api_key="test-key",
         )
     )
 
@@ -64,22 +61,26 @@ def test_services_mode_reports_configuration_and_routes_veo() -> None:
     route = registry.route_video(shot(), GenerationPurpose.FINAL)
 
     assert capabilities["gpt_image_2"].configured is True
-    assert capabilities["openai_director"].configured is False
-    assert capabilities["veo_3_1"].configured is True
-    assert capabilities["seedance_2"].configured is False
-    assert route.provider_id == "veo_3_1"
+    assert capabilities["openai_director"].configured is True
+    assert capabilities["openai_tts"].configured is True
+    assert capabilities["sora_2_pro"].configured is True
+    assert set(capabilities) == {
+        "openai_director",
+        "gpt_image_2",
+        "sora_2_pro",
+        "openai_tts",
+    }
+    assert route.provider_id == "sora_2_pro"
 
 
-def test_services_mode_fails_closed_without_worker_credentials() -> None:
+def test_openai_mode_fails_closed_without_api_key() -> None:
     registry = CinematicProviderRegistry(
         Settings(
             database_url="postgresql+asyncpg://unused",
-            cinematic_media_mode="services",
-            media_service_base_url="https://media.example",
-            media_service_token="service-token",
-            cinematic_worker_proxy_token=None,
+            cinematic_media_mode="openai",
+            openai_api_key=None,
         )
     )
 
-    with pytest.raises(RuntimeError, match="No configured video provider"):
+    with pytest.raises(RuntimeError, match="OPENAI_API_KEY"):
         registry.route_video(shot(), GenerationPurpose.FINAL)

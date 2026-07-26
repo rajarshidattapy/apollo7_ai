@@ -199,14 +199,30 @@ class ScreenplayService:
         result = await screenplay_agent.run(ctx)
         screenplay_row = await screenplay_agent.persist(session, project.id, result)
 
-        await orchestration_engine.transition_project(
-            session,
-            project,
-            ProjectStatus.AWAITING_SCRIPT_APPROVAL,
-            project.current_workflow_run_id,
-            event_type="screenplay_tweaked",
-            payload={"version": next_version, "instruction": instruction},
-        )
+        if ProjectStatus(project.status) != ProjectStatus.AWAITING_SCRIPT_APPROVAL:
+            await orchestration_engine.transition_project(
+                session,
+                project,
+                ProjectStatus.AWAITING_SCRIPT_APPROVAL,
+                project.current_workflow_run_id,
+                event_type="screenplay_tweaked",
+                payload={"version": next_version, "instruction": instruction},
+            )
+        else:
+            # A tweak creates a new screenplay version but intentionally keeps
+            # the project at the same approval gate.
+            from app.models.orm import WorkflowEventORM
+
+            session.add(
+                WorkflowEventORM(
+                    workflow_run_id=project.current_workflow_run_id,
+                    project_id=project.id,
+                    event_type="screenplay_tweaked",
+                    from_state=ProjectStatus.AWAITING_SCRIPT_APPROVAL,
+                    to_state=ProjectStatus.AWAITING_SCRIPT_APPROVAL,
+                    payload={"version": next_version, "instruction": instruction},
+                )
+            )
 
         return screenplay_row, result.warnings
 
@@ -217,7 +233,11 @@ class ScreenplayService:
     ) -> dict:
         row = await self._latest_screenplay_version(session, project_id)
         if not row:
-            raise AppError(code="SCREENPLAY_NOT_FOUND", message="No screenplay found.", status_code=404)
+            raise AppError(
+                code="SCREENPLAY_NOT_FOUND",
+                message="No screenplay found.",
+                status_code=404,
+            )
         return row.payload
 
     async def _latest_screenplay_version(
@@ -248,7 +268,11 @@ class ScreenplayService:
 
         row = await self._latest_screenplay_version(session, project.id)
         if not row:
-            raise AppError(code="SCREENPLAY_NOT_FOUND", message="No screenplay to approve.", status_code=404)
+            raise AppError(
+                code="SCREENPLAY_NOT_FOUND",
+                message="No screenplay to approve.",
+                status_code=404,
+            )
 
         row.approved = True
         await orchestration_engine.transition_project(
@@ -300,7 +324,9 @@ class SceneService:
     ) -> dict:
         scene = await session.get(SceneORM, scene_id)
         if not scene or scene.project_id != project_id or scene.deleted_at:
-            raise AppError(code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404)
+            raise AppError(
+                code="SCENE_NOT_FOUND", message="Scene not found.", status_code=404
+            )
         return scene.payload
 
 

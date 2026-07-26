@@ -1,3 +1,9 @@
 # Cursor agent skills (local / installed tooling — not product source)
 .cursor/skills/
 .tmp-character-assets/
+
+# Local media / API smoke outputs (not product source)
+.actual-api-output/
+.local-e2e-output/
+.local-e2e-storage/
+.actual-api-output/
