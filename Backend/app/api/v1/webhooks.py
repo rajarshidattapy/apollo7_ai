@@ -19,9 +19,26 @@ async def media_webhook(
     x_webhook_signature: str | None = Header(default=None, alias="X-Webhook-Signature"),
 ) -> dict:
     body = await request.body()
-    if settings.media_webhook_secret and x_webhook_signature:
-        if not verify_webhook_signature(body, x_webhook_signature, settings.media_webhook_secret):
-            raise AppError(code="INVALID_SIGNATURE", message="Invalid webhook signature.", status_code=401)
+    secret = settings.media_webhook_secret
+    if secret:
+        if not x_webhook_signature:
+            raise AppError(
+                code="INVALID_SIGNATURE",
+                message="Missing X-Webhook-Signature header.",
+                status_code=401,
+            )
+        if not verify_webhook_signature(body, x_webhook_signature, secret):
+            raise AppError(
+                code="INVALID_SIGNATURE",
+                message="Invalid webhook signature.",
+                status_code=401,
+            )
+    elif settings.is_production:
+        raise AppError(
+            code="AUTH_MISCONFIGURED",
+            message="MEDIA_WEBHOOK_SECRET must be configured in production.",
+            status_code=503,
+        )
 
     job = await media_webhook_handler.handle(session, payload)
     return {"job_id": str(job.id), "status": job.status}

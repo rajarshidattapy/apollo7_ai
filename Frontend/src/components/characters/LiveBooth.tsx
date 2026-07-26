@@ -76,13 +76,13 @@ export function LiveBooth({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="relative aspect-[4/3] overflow-hidden border border-line bg-ink cutout">
+      <div className="relative aspect-[4/3] overflow-hidden border border-arena-line-dark bg-arena-charcoal cutout">
         {error ? (
           <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-            <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-accent">
+            <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sun">
               Live booth offline
             </p>
-            <p className="max-w-sm text-sm text-muted">{error}</p>
+            <p className="max-w-sm text-sm text-arena-sepia">{error}</p>
           </div>
         ) : (
           <>
@@ -94,17 +94,17 @@ export function LiveBooth({
             />
             {/* Cut-out reticle */}
             <div className="pointer-events-none absolute inset-0">
-              <div className="absolute inset-[12%] border border-accent/50" />
-              <div className="absolute left-[12%] top-[12%] h-4 w-4 border-l-2 border-t-2 border-accent" />
-              <div className="absolute right-[12%] top-[12%] h-4 w-4 border-r-2 border-t-2 border-accent" />
-              <div className="absolute bottom-[12%] left-[12%] h-4 w-4 border-b-2 border-l-2 border-accent" />
-              <div className="absolute bottom-[12%] right-[12%] h-4 w-4 border-b-2 border-r-2 border-accent" />
+              <div className="absolute inset-[12%] border border-arena-sun/50" />
+              <div className="absolute left-[12%] top-[12%] h-4 w-4 border-l-2 border-t-2 border-arena-sun" />
+              <div className="absolute right-[12%] top-[12%] h-4 w-4 border-r-2 border-t-2 border-arena-sun" />
+              <div className="absolute bottom-[12%] left-[12%] h-4 w-4 border-b-2 border-l-2 border-arena-sun" />
+              <div className="absolute bottom-[12%] right-[12%] h-4 w-4 border-b-2 border-r-2 border-arena-sun" />
             </div>
             <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-ink/90 to-transparent px-4 py-4">
-              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-accent">
+              <p className="font-mono text-[9px] uppercase tracking-[0.18em] text-arena-sun">
                 Director cue
               </p>
-              <p className="mt-1 font-display text-xl text-paper">
+              <p className="mt-1 font-display text-xl text-arena-parchment">
                 {platePrompt(activeAngle)}
               </p>
             </div>
@@ -116,7 +116,7 @@ export function LiveBooth({
         type="button"
         disabled={!ready || Boolean(error) || capturing}
         onClick={() => void handleCapture()}
-        className="border border-accent bg-accent px-4 py-3 font-mono text-[11px] uppercase tracking-[0.16em] text-paper disabled:cursor-not-allowed disabled:opacity-30"
+        className="border border-arena-sun bg-arena-sun px-4 py-3 font-mono text-[11px] uppercase tracking-[0.16em] text-arena-charcoal disabled:cursor-not-allowed disabled:opacity-30"
       >
         {capturing ? "Capturing…" : "Capture plate"}
       </button>

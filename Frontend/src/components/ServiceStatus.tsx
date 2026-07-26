@@ -52,7 +52,7 @@ function StatusBadge({ status }: { status: ServiceState }) {
   const config = {
     loading: { color: "bg-yellow-400", label: "Checking..." },
     online: { color: "bg-green-400", label: "Online" },
-    offline: { color: "bg-red-400", label: "Offline" },
+    offline: { color: "bg-arena-sun", label: "Offline" },
   };
 
   const { color, label } = config[status];

@@ -27,12 +27,12 @@ export function ThinkingSample() {
   return (
     <div className="border border-line bg-charcoal p-5 cutout">
       <div className="flex items-center justify-between gap-3">
-        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-accent">
+        <p className="font-mono text-[9px] uppercase tracking-[0.2em] text-arena-sun">
           Director stream
         </p>
         <span className="relative flex h-2 w-2">
-          <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-accent" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
+          <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-arena-sun" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-arena-sun" />
         </span>
       </div>
       <p
@@ -62,7 +62,7 @@ export function ThinkingSample() {
             cy="28"
             r="22"
             fill="none"
-            stroke="#e10600"
+            stroke="#d4722a"
             strokeWidth="3"
             strokeDasharray={`${2 * Math.PI * 22}`}
             strokeDashoffset={`${2 * Math.PI * 22 * (1 - 0.89)}`}

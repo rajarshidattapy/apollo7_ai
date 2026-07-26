@@ -1,13 +1,9 @@
 "use client";
 
-import {
-  SignInButton,
-  SignUpButton,
-  Show,
-  UserButton,
-} from "@clerk/nextjs";
+import { Show, UserButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { MarketingAuth } from "@/components/shell/MarketingAuth";
 
 const links = [
   { href: "/projects", label: "Projects" },
@@ -17,73 +13,62 @@ const links = [
   { href: "/settings", label: "Settings" },
 ];
 
-const authActionClass =
-  "font-mono text-[11px] uppercase tracking-[0.14em] text-muted transition-colors hover:text-paper";
-
 export function StudioNav() {
   const pathname = usePathname();
 
   return (
-    <header className="relative z-40 border-b border-line bg-ink/95">
-      <div className="mx-auto flex h-16 max-w-[1680px] items-center justify-between gap-8 px-6 md:px-10 lg:px-14">
-        <Link href="/projects" className="group flex items-baseline gap-3">
-          <span className="font-display text-2xl tracking-tight text-paper transition group-hover:text-accent">
-            Orpheus
-          </span>
-          <span className="hidden font-mono text-[10px] uppercase tracking-[0.2em] text-muted sm:inline">
-            Cinematic OS
-          </span>
-        </Link>
+    <header className="relative z-50 flex h-[4.25rem] items-center justify-between gap-6 border-b border-white/10 px-5 md:px-10 lg:px-14">
+      <Link href="/projects" className="flex shrink-0 items-center gap-3">
+        <span
+          aria-hidden
+          className="grid h-8 w-8 grid-cols-2 grid-rows-2 overflow-hidden"
+        >
+          <span className="bg-arena-sun" />
+          <span className="bg-arena-parchment-deep" />
+          <span className="bg-arena-charcoal" />
+          <span className="bg-arena-sepia" />
+        </span>
+        <span className="font-arena-display text-[1.35rem] font-medium leading-none tracking-[-0.02em] text-arena-parchment">
+          Apollo7
+        </span>
+      </Link>
 
-        <nav className="flex flex-1 items-center justify-end gap-1 overflow-x-auto md:justify-center md:gap-0">
-          {links.map((link) => {
-            const active = pathname.startsWith(link.href);
-            return (
-              <Link
-                key={link.href}
-                href={link.href}
-                className={`relative whitespace-nowrap px-3 py-2 font-mono text-[11px] uppercase tracking-[0.14em] transition-colors ${
-                  active ? "text-paper" : "text-muted hover:text-paper"
+      <nav
+        className="hidden items-center gap-7 lg:flex"
+        aria-label="Studio"
+      >
+        {links.map((link) => {
+          const active = pathname.startsWith(link.href);
+          return (
+            <Link
+              key={link.href}
+              href={link.href}
+              className={`group relative font-arena-sans text-[11px] font-normal uppercase tracking-[0.2em] transition ${
+                active
+                  ? "text-arena-parchment"
+                  : "text-arena-parchment/60 hover:text-arena-parchment"
+              }`}
+            >
+              {link.label}
+              <span
+                className={`absolute -bottom-2 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full bg-arena-sun transition ${
+                  active
+                    ? "opacity-100"
+                    : "opacity-0 group-hover:opacity-100"
                 }`}
-              >
-                {link.label}
-                {active ? (
-                  <span className="absolute inset-x-3 -bottom-[13px] h-px bg-accent" />
-                ) : null}
-              </Link>
-            );
-          })}
-        </nav>
+                aria-hidden
+              />
+            </Link>
+          );
+        })}
+      </nav>
 
-        <div className="flex items-center gap-4">
-          <div className="hidden items-center gap-3 lg:flex">
-            <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-muted">
-              Director online
-            </span>
-            <span className="relative flex h-2 w-2">
-              <span className="absolute inline-flex h-full w-full animate-pulse-ring rounded-full bg-accent" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-accent" />
-            </span>
-          </div>
-
-          <Show when="signed-out">
-            <div className="flex items-center gap-3">
-              <SignInButton mode="modal">
-                <button type="button" className={authActionClass}>
-                  Sign in
-                </button>
-              </SignInButton>
-              <SignUpButton mode="modal">
-                <button
-                  type="button"
-                  className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent transition-colors hover:text-paper"
-                >
-                  Sign up
-                </button>
-              </SignUpButton>
-            </div>
-          </Show>
-          <Show when="signed-in">
+      <div className="flex shrink-0 items-center gap-4">
+        <div className="hidden sm:block">
+          <MarketingAuth />
+        </div>
+        <Show when="signed-in">
+          <div className="sm:hidden">
             <UserButton
               appearance={{
                 elements: {
@@ -91,8 +76,17 @@ export function StudioNav() {
                 },
               }}
             />
-          </Show>
-        </div>
+          </div>
+        </Show>
+        <Link
+          href="/projects"
+          className="inline-flex items-center gap-2 border border-[#d4722a] bg-[#d4722a] px-4 py-2.5 font-arena-sans text-[11px] font-normal uppercase tracking-[0.16em] text-white transition hover:border-[#a8521c] hover:bg-[#a8521c] hover:text-white md:px-5"
+        >
+          New production
+          <span aria-hidden className="text-sm leading-none">
+            →
+          </span>
+        </Link>
       </div>
     </header>
   );

@@ -16,7 +16,7 @@ class CreativePreferences(BaseModel):
 
 class Project(BaseModel):
     id: UUID
-    owner_id: UUID
+    owner_id: str
     title: str
     status: ProjectStatus
     source_language: str

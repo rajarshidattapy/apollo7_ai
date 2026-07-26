@@ -169,12 +169,12 @@ function buildEdges(activeIds: Set<string>): Edge[] {
       pathOptions: { offset: 24, borderRadius: 14 },
       animated: active,
       style: {
-        stroke: active ? "#e10600" : "#8a8580",
+        stroke: active ? "#d4722a" : "#8a7d68",
         strokeWidth: active ? 2 : 1.35,
       },
       markerEnd: {
         type: MarkerType.ArrowClosed,
-        color: active ? "#e10600" : "#8a8580",
+        color: active ? "#d4722a" : "#8a7d68",
         width: 14,
         height: 14,
       },
@@ -313,10 +313,10 @@ function CanvasInner() {
         {
           ...connection,
           animated: true,
-          style: { stroke: "#e10600", strokeWidth: 2 },
+          style: { stroke: "#d4722a", strokeWidth: 2 },
           markerEnd: {
             type: MarkerType.ArrowClosed,
-            color: "#e10600",
+            color: "#d4722a",
             width: 16,
             height: 16,
           },
@@ -327,12 +327,12 @@ function CanvasInner() {
   };
 
   return (
-    <div className="relative h-full min-h-[280px] w-full bg-charcoal">
+    <div className="relative h-full min-h-[280px] w-full bg-arena-ink">
       <div className="pointer-events-none absolute left-3 top-3 z-10">
-        <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-accent">
+        <p className="font-mono text-[8px] uppercase tracking-[0.2em] text-arena-sun">
           Production genome
         </p>
-        <h2 className="font-display text-lg text-paper/90 md:text-xl">
+        <h2 className="font-display text-lg text-arena-parchment/90 md:text-xl">
           Workflow canvas
         </h2>
       </div>
@@ -385,7 +385,7 @@ function CanvasInner() {
             cameraToken.current += 1;
           }
         }}
-        className="bg-charcoal"
+        className="bg-arena-ink"
       >
         <Background
           variant={BackgroundVariant.Lines}
@@ -400,8 +400,8 @@ function CanvasInner() {
           maskColor="rgba(10,10,10,0.75)"
           nodeColor={(n) => {
             const state = (n.data as OrpheusNode["data"] | undefined)?.state;
-            if (state === "running" || state === "reviewing") return "#e10600";
-            if (state === "completed") return "#f2efe9";
+            if (state === "running" || state === "reviewing") return "#d4722a";
+            if (state === "completed") return "#e8d9a8";
             return "#2a2a2a";
           }}
         />
@@ -415,7 +415,7 @@ function CanvasInner() {
             cameraToken.current += 1;
             showAll(true);
           }}
-          className="border border-line bg-ink/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-muted hover:border-accent hover:text-accent"
+          className="border border-arena-line-dark bg-arena-charcoal/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] text-arena-sepia hover:border-arena-sun hover:text-arena-sun"
         >
           Show all
         </button>
@@ -425,10 +425,10 @@ function CanvasInner() {
             setFollowMode(true);
             followFocus(cue.focusNodeIds, true);
           }}
-          className={`border bg-ink/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] ${
+          className={`border bg-arena-charcoal/90 px-3 py-2 font-mono text-[9px] uppercase tracking-[0.16em] ${
             followMode
-              ? "border-accent text-accent"
-              : "border-accent/60 text-accent hover:border-accent"
+              ? "border-arena-sun text-arena-sun"
+              : "border-arena-sun/60 text-arena-sun hover:border-arena-sun"
           }`}
         >
           {followMode ? "Following…" : "Follow activity"}

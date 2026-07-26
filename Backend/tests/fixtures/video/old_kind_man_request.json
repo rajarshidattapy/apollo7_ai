@@ -1,0 +1,174 @@
+{
+  "project": {
+    "project_id": "d17d4c6a-7dbc-481e-ad76-3ed029b0a3d1",
+    "title": "The Old Kind Man in the Forest",
+    "fps": 24,
+    "total_duration_seconds": 42,
+    "total_frames": 1008,
+    "character_prompts": [
+      {"character_id": "char_1", "name": "Rahul"},
+      {"character_id": "char_2", "name": "Mukherjee"},
+      {"character_id": "char_3", "name": "Haripada"}
+    ],
+    "screenplay": {
+      "version": 1,
+      "title": "The Old Kind Man in the Forest",
+      "scenes": [
+        {
+          "title": "Arrival in Kolkata",
+          "dialogue": [{"id": "1", "character_name": "Mukherjee", "text": "Rahul babu?"}],
+          "narration": [{"id": "n1", "text": "Passengers spilled into the terminal."}]
+        },
+        {
+          "title": "The News",
+          "dialogue": [{"id": "2", "character_name": "Mukherjee", "text": "Your grandfather did not want us to tell you over the phone."}],
+          "narration": [{"id": "n2", "text": "Rahul tightened his grip on the phone."}]
+        },
+        {
+          "title": "The Decision",
+          "dialogue": [{"id": "3", "character_name": "Rahul", "text": "If that road exists, we are taking it."}],
+          "narration": [{"id": "n3", "text": "The SUV left the traffic queue."}]
+        },
+        {
+          "title": "The Perilous Journey",
+          "dialogue": [{"id": "4", "character_name": "Haripada", "text": "I do not like this weather."}],
+          "narration": [{"id": "n4", "text": "Mist drifted between ancient trees."}]
+        },
+        {
+          "title": "The Fall",
+          "dialogue": [{"id": "5", "character_name": "Haripada", "text": "Careful!"}],
+          "narration": [{"id": "n5", "text": "The ground gave way beneath Rahul."}]
+        }
+      ]
+    },
+    "scene_prompts": [
+      {
+        "scene_id": "scene_1",
+        "sequence_number": 1,
+        "title": "Arrival in Kolkata",
+        "duration_seconds": 6,
+        "start_seconds": 0,
+        "end_seconds": 6,
+        "start_frame": 0,
+        "end_frame": 144,
+        "location": "Kolkata airport",
+        "characters_present": ["Mukherjee", "Rahul", "Haripada"],
+        "dialogue_excerpt": "Rahul babu?",
+        "narration_excerpt": "Passengers spilled into the terminal.",
+        "emotional_beat": "Anxiety",
+        "video_prompt": "A crowded Kolkata airport terminal under an overcast sky.",
+        "negative_prompt": "No empty terminal.",
+        "camera_angles": [{"shot_size": "wide", "camera_angle": "eye_level", "movement": "slow pan", "lens_mm": 24}],
+        "start_frame_description": "The busy terminal and Mukherjee waiting.",
+        "end_frame_description": "Mukherjee spots Rahul."
+      },
+      {
+        "scene_id": "scene_2",
+        "sequence_number": 2,
+        "title": "The News",
+        "duration_seconds": 10,
+        "start_seconds": 6,
+        "end_seconds": 16,
+        "start_frame": 144,
+        "end_frame": 384,
+        "location": "Inside the SUV",
+        "characters_present": ["Mukherjee", "Rahul"],
+        "dialogue_excerpt": "Your grandfather did not want us to tell you over the phone.",
+        "narration_excerpt": "Rahul tightened his grip on the phone.",
+        "emotional_beat": "Sorrow",
+        "video_prompt": "A tense conversation inside a moving SUV.",
+        "negative_prompt": "No cheerful expressions.",
+        "camera_angles": [
+          {"shot_size": "medium", "camera_angle": "over_shoulder", "movement": "static", "lens_mm": 35},
+          {"shot_size": "close_up", "camera_angle": "eye_level", "movement": "static", "lens_mm": 85}
+        ],
+        "start_frame_description": "Mukherjee hesitates in the dim SUV.",
+        "end_frame_description": "Rahul grips his phone with pale knuckles."
+      },
+      {
+        "scene_id": "scene_3",
+        "sequence_number": 3,
+        "title": "The Decision",
+        "duration_seconds": 8,
+        "start_seconds": 16,
+        "end_seconds": 24,
+        "start_frame": 384,
+        "end_frame": 576,
+        "location": "Highway inside the SUV",
+        "characters_present": ["Mukherjee", "Rahul", "Haripada"],
+        "dialogue_excerpt": "If that road exists, we are taking it.",
+        "narration_excerpt": "The SUV left the traffic queue.",
+        "emotional_beat": "Determination",
+        "video_prompt": "The SUV exits a rain-soaked traffic jam for a mountain road.",
+        "negative_prompt": "No clear sky.",
+        "camera_angles": [{"shot_size": "wide", "camera_angle": "high", "movement": "tracking", "lens_mm": 35}],
+        "start_frame_description": "The SUV waits in a traffic jam.",
+        "end_frame_description": "The SUV turns onto a narrow mountain road."
+      },
+      {
+        "scene_id": "scene_4",
+        "sequence_number": 4,
+        "title": "The Perilous Journey",
+        "duration_seconds": 6,
+        "start_seconds": 24,
+        "end_seconds": 30,
+        "start_frame": 576,
+        "end_frame": 720,
+        "location": "Misty forest road",
+        "characters_present": ["Haripada", "Rahul"],
+        "dialogue_excerpt": "I do not like this weather.",
+        "narration_excerpt": "Mist drifted between ancient trees.",
+        "emotional_beat": "Anxiety",
+        "video_prompt": "The SUV navigates a narrow forest road through heavy mist.",
+        "negative_prompt": "No clear sky.",
+        "camera_angles": [{"shot_size": "wide", "camera_angle": "eye_level", "movement": "tracking", "lens_mm": 24}],
+        "start_frame_description": "The SUV enters the misty forest.",
+        "end_frame_description": "Mist swirls around ancient trees."
+      },
+      {
+        "scene_id": "scene_5",
+        "sequence_number": 5,
+        "title": "The Fall",
+        "duration_seconds": 12,
+        "start_seconds": 30,
+        "end_seconds": 42,
+        "start_frame": 720,
+        "end_frame": 1008,
+        "location": "Rain-soaked mountainside",
+        "characters_present": ["Rahul"],
+        "dialogue_excerpt": "Careful!",
+        "narration_excerpt": "The ground gave way beneath Rahul.",
+        "emotional_beat": "Isolation and injury",
+        "video_prompt": "Rahul slips and falls down a rain-soaked mountainside.",
+        "negative_prompt": "No stable ground.",
+        "camera_angles": [
+          {"shot_size": "wide", "camera_angle": "high", "movement": "dynamic", "lens_mm": 24},
+          {"shot_size": "medium", "camera_angle": "eye_level", "movement": "handheld", "lens_mm": 35}
+        ],
+        "start_frame_description": "Rahul slips on the muddy slope.",
+        "end_frame_description": "Rahul lies beside a massive tree in the rain."
+      }
+    ]
+  },
+  "character_bindings": [
+    {
+      "character_id": "char_1",
+      "name": "Rahul",
+      "character_job_id": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "character_id": "char_2",
+      "name": "Mukherjee",
+      "character_job_id": "22222222-2222-4222-8222-222222222222"
+    },
+    {
+      "character_id": "char_3",
+      "name": "Haripada",
+      "character_job_id": "33333333-3333-4333-8333-333333333333"
+    }
+  ],
+  "output": {
+    "aspect_ratio": "16:9",
+    "resolution": "1080p"
+  }
+}

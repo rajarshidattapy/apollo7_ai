@@ -1,88 +1,96 @@
 ---
 name: OrpheusAI
-description: Cinematic OS — Poster Editorial neural studio
+description: Colosseum Arena — retro-futurist yellow intelligence stage
 colors:
-  ink: "#0a0a0a"
-  charcoal: "#121212"
-  surface: "#1a1a1a"
-  paper: "#f2efe9"
-  muted: "#8a8580"
-  line: "#2a2a2a"
-  accent: "#e10600"
-  accent-deep: "#b00000"
-  heat-ok: "#2f6b3a"
-  heat-warn: "#c47a00"
+  charcoal: "#141210"
+  ink: "#1c1914"
+  parchment: "#e8d9a8"
+  parchment-deep: "#c9b882"
+  sun: "#d4722a"
+  sun-deep: "#a8521c"
+  sepia: "#8a7355"
+  muted: "#6e6454"
+  line-dark: "#2e2a24"
+  line-light: "#c4b48a"
 typography:
   display:
-    fontFamily: "Instrument Serif, Georgia, serif"
-    fontWeight: 400
+    fontFamily: "Cormorant Garamond, Didot, Georgia, serif"
+    fontWeight: 500
     letterSpacing: "-0.02em"
   body:
-    fontFamily: "DM Sans, system-ui, sans-serif"
-    fontWeight: 400
+    fontFamily: "DM Sans, Helvetica Neue, system-ui, sans-serif"
+    fontWeight: 300
   mono:
-    fontFamily: "IBM Plex Mono, ui-monospace, monospace"
+    fontFamily: "Azeret Mono, ui-monospace, monospace"
 rounded:
   none: "0px"
-  sm: "2px"
-  md: "4px"
 spacing:
   sm: "8px"
   md: "16px"
-  lg: "32px"
-  xl: "48px"
+  lg: "40px"
+  xl: "72px"
 ---
 
 # Design
 
 <!-- impeccable:design-schema 1 -->
 
-## Visual world
+## Overview
 
-**Poster Editorial** — dark academia × street editorial collage energy translated into operable product UI. Near-black stages, paper-white type, a single aggressive **vivid red** accent, experimental display serif titles, film-grain texture, cut-out / focus-frame chrome. Confrontational craft — a studio wall, not purple AI glow or soft SaaS glass.
+**Colosseum Arena × Retro-Futurist Yellow** — Apollo7 marketing as a classified amphitheatre for intelligence: Roman stone arches and arena geometry fused with 1970s sci-fi conference craft (Neo Mirai quality bar). Warm parchment yellows, charcoal blacks, burnt-orange sun. Institutional and spectacular — not startup SaaS, not purple AI, not the prior brass-navy observatory.
 
-Moodboard: surreal mono+red poster grid (user-provided). Do not paste posters as chrome; extract the system.
+Landing and studio chrome share this world.
 
-## Color
+## Colors
 
 | Token | Hex | Use |
 |-------|-----|-----|
-| ink | `#0a0a0a` | Page ground |
-| charcoal | `#121212` | Stage / canvas bed |
-| surface | `#1a1a1a` | Panels, nodes |
-| paper | `#f2efe9` | Primary text |
-| muted | `#8a8580` | Secondary labels |
-| line | `#2a2a2a` | Hairlines, gutters |
-| accent | `#e10600` | Focus, active agents, CTAs, synaptic pulse |
-| accent-deep | `#b00000` | Pressed / deep accent |
+| charcoal | `#141210` | Night ground |
+| ink | `#1c1914` | Panels |
+| parchment | `#e8d9a8` | Light institutional bands / paper |
+| parchment-deep | `#c9b882` | Rules on light |
+| sun | `#d4722a` | Primary accent, CTAs, celestial |
+| sun-deep | `#a8521c` | Pressed / deep sun |
+| sepia | `#8a7355` | Secondary warm |
+| muted | `#6e6454` | Secondary text on parchment |
+| line-dark / line-light | `#2e2a24` / `#c4b48a` | Hairlines |
 
-No other brand accents. Heat metrics may use restrained green/amber only for quality heatmap semantics.
+Color strategy: **Committed** — parchment yellow carries large fields; sun orange is the decisive accent.
 
 ## Typography
 
-- **Display:** Instrument Serif — titles, hero labels, Director voice headers
-- **Body:** DM Sans — UI chrome, inspector, nav
-- **Mono:** IBM Plex Mono — timestamps, scores, data
+- **Display:** Cormorant Garamond — high-contrast classical serif for Apollo7 / section titles (Didot-adjacent)
+- **Body:** DM Sans — light geometric sans for prose, nav, and CTAs
+- **Mono:** Azeret Mono — coordinates and telemetry only
 
-Strong contrast; display used with restraint; never Inter/Roboto as personality.
+Headings prefer title case with tight tracking; avoid all-caps monumental letterspacing on display.
 
-## Texture & devices
+## Layout
 
-- Film-grain / paper noise overlay on stage surfaces (`grain` utility)
-- Thin red rules and square focus frames for selection
-- Collage / cut-out edges on workflow nodes (hard corners or micro-clip, not soft cards)
-- Large whitespace; asymmetry; one focal point per page
+- Neo Mirai–inspired accents (solid sun blocks, conference nav) with a full-bleed Colosseum hero — no split type/image plane, no technical grids
+- Split agenda/dossier columns; manifesto sun panel mid-page
+- Hard corners; Roman numerals for stages
+- Alternate charcoal night and parchment day bands
+
+## Elevation & Depth
+
+- Illustration atmosphere + engraved grid overlays; no glass, no soft card stacks
+- Grain / sepia wash on parchment bands
+
+## Shapes
+
+- Arches, amphitheatre arcs, circular sun discs, hard rectangles
+- 0 border-radius
 
 ## Components
 
-- **Workflow nodes:** mono surface, hairline border, red focus frame when selected; pulse for active
-- **Director inspector:** floating panel, reasoning + confidence ring + task + agent + outcome
-- **Film-strip chips:** recent projects/exports as strip frames, not card grids
-- **Nav:** quiet, typographic; accent only on active route
+- **Arena masthead:** Apollo7 + ARENA label; auth as clearance
+- **Sun CTA:** filled burnt orange on charcoal or charcoal on parchment
+- **Agent agenda:** dense mono rows like conference days — not SaaS cards
+- **Portrait discs:** optional circular sun backdrops for Director/agent proof (synthetic labeled)
 
-## Absolute bans
+## Do's and Don'ts
 
-- Purple/indigo gradient themes, glow blobs, nested soft cards
-- Spinner-as-primary loading; progress bars as Director confidence
-- Raw LLM transcripts in UI
-- Centered equal card dashboards
+**Do:** Colosseum arches, amphitheatre tiers, retro-futurist yellow/sepia, burnt-orange sun, technical grids, high-contrast classical display, conference dossier layouts.
+
+**Don't:** neon gradients, purple AI, glassmorphism, floating soft cards, blob heroes, vivid poster red `#e10600` on marketing.

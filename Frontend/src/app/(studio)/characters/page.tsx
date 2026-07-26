@@ -8,7 +8,7 @@ export default function CharactersPage() {
     <Suspense
       fallback={
         <div className="flex flex-1 items-center justify-center">
-          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-arena-sepia">
             Loading cast…
           </p>
         </div>

@@ -22,7 +22,7 @@ class ProjectORM(TimestampMixin, Base):
     __tablename__ = "projects"
 
     id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
-    owner_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), index=True)
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
     title: Mapped[str] = mapped_column(String(255))
     status: Mapped[str] = mapped_column(String(64), default=ProjectStatus.DRAFT)
     source_language: Mapped[str] = mapped_column(String(16), default="en")
@@ -105,6 +105,41 @@ class CharacterORM(TimestampMixin, Base):
     payload: Mapped[dict] = mapped_column(JSONB)
     approved: Mapped[bool] = mapped_column(default=False)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class CharacterNormalizationJobORM(TimestampMixin, Base):
+    """Tracks Character microservice jobs and Backend-ingested assets."""
+
+    __tablename__ = "character_normalization_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("projects.id"), index=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(64), default="queued")
+    asset_ids: Mapped[dict] = mapped_column(JSONB, default=dict)
+    character_id: Mapped[UUID | None] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("characters.id"), nullable=True
+    )
+    ingested_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class VideoJobORM(TimestampMixin, Base):
+    """Tracks Video microservice jobs owned by a Backend user/project."""
+
+    __tablename__ = "video_jobs"
+
+    job_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("projects.id"), index=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(255), index=True)
+    status: Mapped[str] = mapped_column(String(64), default="accepted")
+    stage: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    snapshot: Mapped[dict] = mapped_column(JSONB, default=dict)
 
 
 class SceneORM(TimestampMixin, Base):

@@ -1,0 +1,429 @@
+{
+  "info": {
+    "_postman_id": "orpheus-old-kind-man-forest",
+    "name": "OrpheusAI — The Old Kind Man in the Forest",
+    "description": "Full Script → Analysis → Screenplay → Scenes flow for **The Old Kind Man in the Forest**.\n\n**Before running:**\n1. Backend running: `python run.py`\n2. `OPENAI_API_KEY` set in `Backend/.env`\n3. Select environment **OrpheusAI Local** (or use collection vars)\n\n**Run order:** folders top → bottom, or **Collection Runner** on the whole collection.\n\nAnalyze/Generate can take 1–3 minutes each.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:8000"
+    },
+    {
+      "key": "user_id",
+      "value": "11111111-1111-1111-1111-111111111111"
+    },
+    {
+      "key": "project_id",
+      "value": ""
+    },
+    {
+      "key": "scene_id",
+      "value": ""
+    }
+  ],
+  "auth": {
+    "type": "noauth"
+  },
+  "event": [
+    {
+      "listen": "prerequest",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "pm.request.headers.add({ key: 'X-User-Id', value: pm.collectionVariables.get('user_id') });"
+        ]
+      }
+    }
+  ],
+  "item": [
+    {
+      "name": "0 — Health",
+      "item": [
+        {
+          "name": "Health Check",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('DB healthy', () => pm.expect(pm.response.json().database).to.eql('healthy'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/health"
+          }
+        },
+        {
+          "name": "Root",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/"
+          }
+        }
+      ]
+    },
+    {
+      "name": "1 — Project Setup",
+      "item": [
+        {
+          "name": "Create Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.collectionVariables.set('project_id', json.id);",
+                  "console.log('project_id =', json.id);",
+                  "pm.test('DRAFT', () => pm.expect(json.status).to.eql('DRAFT'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"The Old Kind Man in the Forest\",\n  \"source_language\": \"en\",\n  \"target_languages\": [\n    \"en\"\n  ],\n  \"genre\": \"thriller\",\n  \"target_audience\": \"general\",\n  \"target_duration_seconds\": 600,\n  \"output_formats\": [\n    \"audio\"\n  ],\n  \"creative_preferences\": {\n    \"tone\": [\n      \"suspenseful\",\n      \"emotional\",\n      \"dark\"\n    ],\n    \"pacing\": \"moderate\",\n    \"narration_style\": \"cinematic\"\n  }\n}"
+            }
+          }
+        },
+        {
+          "name": "Get Project",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('Title', () => pm.expect(pm.response.json().title).to.include('Old Kind Man'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}"
+          }
+        },
+        {
+          "name": "Get Project Status",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    },
+    {
+      "name": "2 — Add Story Source",
+      "item": [
+        {
+          "name": "Add Source (full story text)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "pm.test('Has text', () => pm.expect(pm.response.json().normalized_text).to.be.a('string').and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"text\": \"The arrival board at Netaji Subhas Chandra Bose International Airport flickered behind the stream of passengers spilling into the terminal. Outside, the December sky hung low over Kolkata, wrapped in thick grey clouds that threatened another spell of rain.\\nA black SUV waited near the pickup lane.\\nA man in his late fifties stepped forward the moment he spotted Rahul.\\n\\\"Rahul babu?\\\"\\nRahul nodded.\\nThe elderly man folded his hands politely. \\\"I'm Mukherjee. Your grandfather asked me to bring you home.\\\"\\nBeside him stood another man, older still, his white hair soaked from the drizzle as he hurried to open the rear door.\\n\\\"I'm Haripada,\\\" he said with a warm smile. \\\"I've been driving for your family longer than you've been alive.\\\"\\nRahul managed a faint smile before getting into the car.\\nAs the airport disappeared behind them, Kolkata slowly gave way to highways lined with wet paddy fields and sleepy villages.\\nNo one spoke for several minutes.\\nOnly the rhythm of rain against the windows filled the silence.\\nRahul unlocked his phone for what felt like the hundredth time.\\nNo missed calls.\\nNo messages.\\nThe last conversation with his mother stared back at him.\\n\\\"Don't worry so much. Finish your exams first.\\\"\\nThree days ago.\\nHis thumb hovered over the call button.\\nSwitched off.\\nAgain.\\nHe slowly locked the screen.\\nMukherjee watched him through the rear-view mirror before speaking carefully.\\n\\\"Your grandfather didn't want us to tell you over the phone.\\\"\\nRahul looked up.\\n\\\"There wasn't any point hiding it anymore.\\\"\\nA pause.\\n\\\"Madam has cancer.\\\"\\nThe words landed heavier than the rain outside.\\nRahul didn't answer.\\nHis fingers tightened around the phone until his knuckles turned pale.\\n\\\"Which stage?\\\"\\nMukherjee hesitated.\\n\\\"...Fourth.\\\"\\nEverything outside the window blurred.\\nThe fields.\\nThe villages.\\nThe passing trucks.\\nFor a long moment, Rahul simply stared ahead.\\n\\\"When did this happen?\\\"\\n\\\"A few months ago.\\\"\\n\\\"And nobody thought I should know?\\\"\\n\\\"She wouldn't allow it.\\\"\\nSilence settled over the car once again.\\nHaripada lowered the volume of the radio before switching it off completely.\\nNo one had the courage to fill the emptiness.\\n—\\nNearly three hours later, the rain had grown relentless.\\nThe highway disappeared beneath endless lines of vehicles stretching into the distance.\\nRed brake lights glowed like embers through the downpour.\\nHaripada sighed.\\n\\\"Looks like a landslide ahead.\\\"\\nMukherjee checked his phone.\\n\\\"No signal.\\\"\\nAnother thirty minutes passed.\\nThe line of vehicles hadn't moved more than a few metres.\\nRahul leaned forward.\\n\\\"How long?\\\"\\nHaripada shrugged.\\n\\\"Could be two hours.\\\"\\n\\\"I don't have two hours.\\\"\\n\\\"There is another road.\\\"\\nMukherjee immediately turned toward the driver.\\n\\\"No.\\\"\\nRahul looked between them.\\n\\\"What road?\\\"\\nHaripada didn't answer immediately.\\nInstead, he stared through the rain-covered windshield toward the mountains hidden beneath dark clouds.\\n\\\"The old Garpanchakath road.\\\"\\nMukherjee shook his head.\\n\\\"Nobody uses that route anymore.\\\"\\n\\\"Why?\\\"\\n\\\"It cuts through the forest.\\\"\\n\\\"So?\\\"\\nHaripada spoke quietly.\\n\\\"It's narrow.\\\"\\n\\\"The rain makes it dangerous.\\\"\\n\\\"There are no villages.\\\"\\n\\\"No phone signal.\\\"\\n\\\"And...\\\" he stopped.\\nRahul looked at him.\\n\\\"And?\\\"\\nHaripada let out a slow breath.\\n\\\"People disappear.\\\"\\nRahul frowned.\\nMukherjee forced a smile.\\n\\\"Old stories.\\\"\\n\\\"Some say wild animals.\\\"\\n\\\"Some say robbers.\\\"\\n\\\"Some say the mountain doesn't like strangers.\\\"\\nHaripada continued driving without speaking.\\nAfter another ten minutes of waiting, Rahul finally lost his patience.\\n\\\"My mother is dying.\\\"\\nNeither man replied.\\n\\\"If that road exists, we're taking it.\\\"\\nMukherjee looked back.\\n\\\"Rahul babu—\\\"\\n\\\"We're taking it.\\\"\\nThe firmness in his voice ended the discussion.\\nHaripada closed his eyes for a brief second before turning the steering wheel.\\nThe SUV slowly left the endless queue of traffic and disappeared onto a forgotten mountain road.\\n—\\nThe highway vanished behind them.\\nThe forest swallowed everything.\\nAncient trees leaned over the road like silent spectators.\\nMist drifted between their trunks.\\nThe rain intensified.\\nWithin minutes, daylight itself seemed to disappear beneath the thick canopy.\\nThe tyres struggled for grip on the muddy path.\\nLoose stones rolled down the mountainside every few minutes.\\nNot another vehicle passed them.\\nNot one.\\nOnly the distant roar of rain and the occasional cry of unseen birds echoed through the valley.\\nHaripada tightened both hands around the steering wheel.\\n\\\"I don't like this weather.\\\"\\nNo one answered.\\nThe climb became steeper.\\nHairpin bends hugged cliffs that vanished into darkness below.\\nWater rushed across the road in thin streams.\\nThen—\\nA dull thud.\\nThe SUV lurched violently before coming to a stop.\\nHaripada tried the accelerator.\\nThe rear wheels spun helplessly.\\nMud sprayed behind them.\\n\\\"We're stuck.\\\"\\nEveryone stepped outside.\\nCold rain hit them instantly.\\nA section of the mountainside had collapsed.\\nLarge rocks and thick mud blocked half the road.\\nHaripada sighed.\\n\\\"If we clear enough, the car can pass.\\\"\\nDespite their age, both men immediately began pushing rocks aside.\\nRahul watched them struggle.\\nWithout saying a word, he walked over and picked up a stone himself.\\nOne by one, they cleared the smaller rocks.\\nRainwater continued washing fresh mud across the road.\\nFinally, Rahul found the largest rock lodged near the edge.\\n\\\"If this moves, we're through.\\\"\\nHe bent, gripped it with both hands and lifted.\\nIt barely shifted.\\nWith one final effort, he dragged it toward the cliff's edge.\\n\\\"Careful!\\\" Haripada shouted.\\nThe warning came a second too late.\\nRahul's boot sank into the soaked mud.\\nThe ground beneath him gave way.\\nHis balance disappeared.\\nFor one impossible moment, he hung between sky and earth.\\nThen gravity took him.\\nThe world became rain.\\nMud.\\nBranches.\\nStone.\\nHe crashed through bushes, rolled over slippery earth, slammed against tree trunks and continued sliding farther down the mountainside.\\nThe voices above faded almost instantly.\\nEverything became a blur of darkness and rushing water.\\nAt last—\\nHis body struck a mound of wet leaves beside the trunk of an enormous tree.\\nSilence.\\nOnly the rain remained.\\nRahul lay motionless, staring at the grey sky visible through the swaying branches above.\\nHis breathing was uneven.\\nHis clothes were soaked in mud.\\nBlood trickled from a dozen shallow cuts across his arms.\\nHe slowly moved one hand.\\nThen the other.\\nHis legs responded.\\nNothing seemed broken.\\nA sharp pain ran through his shoulder, but he could stand.\\nFar above, somewhere beyond the curtain of rain, faint voices echoed from the cliff.\\n\\\"Dada!\\\"\\n\\\"Rahul babu!\\\"\\nThe forest swallowed every word.\\nHe looked up.\\nThe cliff was impossibly steep.\\nHundreds of feet of mud, rock, and dense vegetation stood between him and the road.\\nFor the first time since stepping off the plane...\\nRahul realized he was completely alone.\"\n}"
+            }
+          }
+        },
+        {
+          "name": "List Sources",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "pm.test('At least one source', () => pm.expect(pm.response.json().length).to.be.above(0));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/sources"
+          }
+        }
+      ]
+    },
+    {
+      "name": "3 — Screenplay Flow",
+      "item": [
+        {
+          "name": "Get Performance Tags",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tags"
+          }
+        },
+        {
+          "name": "Analyze Script (OpenAI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Has analysis', () => pm.expect(json.analysis).to.be.an('object'));",
+                  "console.log('genre =', json.analysis.primary_genre);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analyze"
+          }
+        },
+        {
+          "name": "Get Analysis",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/analysis"
+          }
+        },
+        {
+          "name": "Generate Screenplay (OpenAI)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 201', () => pm.response.to.have.status(201));",
+                  "const json = pm.response.json();",
+                  "pm.test('Has scenes', () => pm.expect(json.screenplay.scenes.length).to.be.above(0));",
+                  "console.log('scenes =', json.screenplay.scenes.length);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/generate"
+          }
+        },
+        {
+          "name": "Get Screenplay",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay"
+          }
+        },
+        {
+          "name": "Tweak Screenplay (optional)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/tweak",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"instruction\": \"Heighten suspense on the forest road and keep the emotional focus on Rahul learning about his mother.\",\n  \"preserve\": [\n    \"character names\",\n    \"core plot\"\n  ]\n}"
+            }
+          }
+        },
+        {
+          "name": "Approve Screenplay",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/screenplay/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "4 — Scenes",
+      "item": [
+        {
+          "name": "Plan Scenes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Accepted/OK', () => pm.expect(pm.response.code).to.be.oneOf([200, 202]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/plan"
+          }
+        },
+        {
+          "name": "List Scenes",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "const scenes = pm.response.json();",
+                  "if (scenes.length > 0) {",
+                  "  const id = scenes[0].id || scenes[0].scene_id;",
+                  "  if (id) pm.collectionVariables.set('scene_id', id);",
+                  "  console.log('scene_id =', id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes"
+          }
+        },
+        {
+          "name": "Get First Scene",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/{{scene_id}}"
+          }
+        },
+        {
+          "name": "Approve First Scene",
+          "event": [],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/scenes/{{scene_id}}/approve"
+          }
+        }
+      ]
+    },
+    {
+      "name": "5 — Wrap-up",
+      "item": [
+        {
+          "name": "List Characters",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/characters"
+          }
+        },
+        {
+          "name": "List Reviews",
+          "event": [],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/reviews"
+          }
+        },
+        {
+          "name": "Final Project Status",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Status 200', () => pm.response.to.have.status(200));",
+                  "console.log(pm.response.json());"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base_url}}/v1/projects/{{project_id}}/status"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -47,5 +47,5 @@ A cinematic operating system where an AI Director orchestrates a team of autonom
 
 ## Brand commitments
 
-- Visual world: **Poster Editorial** (locked in DESIGN.md) — mono + vivid red, experimental display serif, film grain, collage/cut-out
+- Visual world: **Colosseum Arena × Retro-Futurist Yellow** — parchment, charcoal, burnt-orange sun; Cormorant / DM Sans / Azeret Mono — shared by marketing and studio chrome
 - Product framing never “AI video generator”

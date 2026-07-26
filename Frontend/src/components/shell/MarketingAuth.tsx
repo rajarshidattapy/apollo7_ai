@@ -10,12 +10,12 @@ import Link from "next/link";
 
 export function MarketingAuth() {
   return (
-    <div className="flex items-center gap-4">
+    <div className="flex items-center gap-5">
       <Show when="signed-out">
         <SignInButton mode="modal">
           <button
             type="button"
-            className="font-mono text-[11px] uppercase tracking-[0.16em] text-paper/70 transition hover:text-accent"
+            className="font-arena-sans text-[12px] font-normal tracking-wide text-arena-parchment/60 transition hover:text-arena-parchment"
           >
             Sign in
           </button>
@@ -23,7 +23,7 @@ export function MarketingAuth() {
         <SignUpButton mode="modal">
           <button
             type="button"
-            className="font-mono text-[11px] uppercase tracking-[0.16em] text-accent transition hover:text-paper"
+            className="font-arena-sans text-[12px] font-normal tracking-wide text-arena-sun transition hover:text-arena-parchment"
           >
             Sign up
           </button>
@@ -33,9 +33,9 @@ export function MarketingAuth() {
         <div className="flex items-center gap-4">
           <Link
             href="/projects"
-            className="font-mono text-[11px] uppercase tracking-[0.16em] text-paper/70 transition hover:text-accent"
+            className="hidden font-arena-sans text-[12px] font-normal tracking-wide text-arena-parchment/60 transition hover:text-arena-parchment xl:inline"
           >
-            Enter studio →
+            Studio
           </Link>
           <UserButton
             appearance={{
