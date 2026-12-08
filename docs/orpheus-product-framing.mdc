@@ -1,6 +1,6 @@
 ---
 description: OrpheusAI product framing — cinematic OS, not AI video generator. Always apply on Frontend work.
-globs: Frontend/**/*
+globs: frontend/**/*
 alwaysApply: true
 ---
 
@@ -14,8 +14,8 @@ Describe and design OrpheusAI as:
 
 ## Source of truth
 
-- Product: `Frontend/docs/prd.md`
-- Graphics: `Frontend/docs/graphic-style-guide.md`
+- Product: `frontend/docs/prd.md`
+- Graphics: `frontend/docs/graphic-style-guide.md`
 
 ## When building UI, prefer these skills
 

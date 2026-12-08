@@ -52,7 +52,7 @@ Default port: **8000** (`APP_HOST` / `APP_PORT`).
 ### 1. Dependencies
 
 ```bash
-cd Backend
+cd backend
 python -m venv .venv
 source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -158,7 +158,7 @@ fetch(`${API}/v1/projects`, {
 });
 ```
 
-Helpers live in `Frontend/src/lib/api.ts` (`fetchBackendMe`, `createProject`, …).
+Helpers live in `frontend/src/lib/api.ts` (`fetchBackendMe`, `createProject`, …).
 
 ### Production checklist
 
@@ -248,7 +248,7 @@ All project-scoped routes live under `/v1/projects…`. Interactive docs: `/docs
 ## Layout
 
 ```text
-Backend/
+backend/
 ├── app/
 │   ├── main.py              # FastAPI app, CORS, health
 │   ├── config.py            # Settings from .env
@@ -275,7 +275,7 @@ Backend/
 ## Integrating with Frontend
 
 1. Run Backend on `:8000`.
-2. In `Frontend/.env`:
+2. In `frontend/.env`:
 
    ```bash
    NEXT_PUBLIC_API_URL=http://localhost:8000
@@ -284,7 +284,7 @@ Backend/
 3. Call `/v1/...` with `Content-Type: application/json` and `Authorization: Bearer <Clerk session JWT>`.
 4. CORS is controlled by `CORS_ORIGINS` (defaults include localhost:3000).
 
-Use `Frontend/src/lib/api.ts` helpers (`createProject`, `fetchBackendMe`) which attach the Bearer token from Clerk `getToken()`.
+Use `frontend/src/lib/api.ts` helpers (`createProject`, `fetchBackendMe`) which attach the Bearer token from Clerk `getToken()`.
 ---
 
 ## Integrating with Character microservice
@@ -304,7 +304,7 @@ Obtain a token via `databricks auth login` / CLI (`DATABRICKS_TOKEN`). OpenAI ke
 ### Local `:8003` (optional)
 
 ```bash
-cd GenAI_Microservice/character
+cd microservices/character
 cp .env.example .env   # set OPENAI_API_KEY, APP_ENV=local, empty CHARACTER_GENERATION_JOB_ID
 python -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/uvicorn orpheus_character.api:app --env-file .env --reload --port 8003
@@ -336,7 +336,7 @@ MEDIA_WEBHOOK_SECRET=dev-webhook-secret
 Outbound: `POST {MEDIA_SERVICE_BASE_URL}/v1/generations`  
 Inbound: media service should callback `POST /v1/webhooks/media`.
 
-If `GenAI_Microservice` still only exposes `POST /api/generate`, it does **not** yet match this contract — align that service before end-to-end media generation works.
+If `microservices` still only exposes `POST /api/generate`, it does **not** yet match this contract — align that service before end-to-end media generation works.
 
 ---
 

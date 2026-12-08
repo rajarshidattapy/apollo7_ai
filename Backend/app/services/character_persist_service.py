@@ -73,7 +73,7 @@ class CharacterPersistService:
                         code="CHARACTER_SERVICE_UNAUTHORIZED",
                         message=(
                             "Character App rejected the Backend token (401). "
-                            "Refresh CHARACTER_SERVICE_TOKEN in Backend/.env "
+                            "Refresh CHARACTER_SERVICE_TOKEN in backend/.env "
                             "(databricks auth token orpheus-character-dev) and restart Backend."
                         ),
                         status_code=502,

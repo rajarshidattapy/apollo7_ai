@@ -45,7 +45,7 @@ Set `REQUEST_JSON` to a request containing real, completed character job IDs.
 The repository example contains placeholder IDs until they are replaced.
 
 ```bash
-export REQUEST_JSON="/Users/jovian/Developer/OrpheusAI/GenAI_Microservice/video/examples/old_kind_man_request.json"
+export REQUEST_JSON="/Users/jovian/Developer/OrpheusAI/microservices/video/examples/old_kind_man_request.json"
 
 curl --silent --show-error \
   --request POST \

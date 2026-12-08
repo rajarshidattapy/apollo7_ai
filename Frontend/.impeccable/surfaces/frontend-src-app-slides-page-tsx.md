@@ -1,8 +1,8 @@
 ---
 version: 1
 slug: "frontend-src-app-slides-page-tsx"
-primary_target: "Frontend/src/app/slides/page.tsx"
-related_targets: ["Frontend/src/components/slides/JudgesDeck.tsx","Frontend/src/app/slides/layout.tsx"]
+primary_target: "frontend/src/app/slides/page.tsx"
+related_targets: ["frontend/src/components/slides/JudgesDeck.tsx","frontend/src/app/slides/layout.tsx"]
 ---
 
 # Slides — Judges briefing deck

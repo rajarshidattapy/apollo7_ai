@@ -1,6 +1,6 @@
 """Audio pipeline API + test UI.
 
-Run from GenAI_Microservice/audio:  python -m uvicorn api:app --port 8002 --reload
+Run from microservices/audio:  python -m uvicorn api:app --port 8002 --reload
 Open http://localhost:8002
 """
 

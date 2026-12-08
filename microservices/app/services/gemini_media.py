@@ -29,7 +29,7 @@ class GeminiMediaClient:
             from google.genai import types
         except ImportError as exc:
             raise RuntimeError(
-                "google-genai is required; install GenAI_Microservice/requirements.txt"
+                "google-genai is required; install microservices/requirements.txt"
             ) from exc
         self._types = types
         self._client = genai.Client(api_key=api_key)

@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "orpheus-the-sunborn",
     "name": "OrpheusAI — The Sunborn",
-    "description": "Full flow for **The Sunborn**: Health → Project → Upload/Add Script → Analyze → Generate Screenplay → Approve → Scenes → Video Gen Prompt.\n\n**Before running:**\n1. Backend: `python run.py`\n2. `OPENAI_API_KEY` + Lakebase creds in `Backend/.env`\n3. Use environment **OrpheusAI Local** (or collection vars)\n\n**Run order:** top → bottom, or Collection Runner.\nAnalyze / Generate / Video-gen can each take 1–3 minutes.",
+    "description": "Full flow for **The Sunborn**: Health → Project → Upload/Add Script → Analyze → Generate Screenplay → Approve → Scenes → Video Gen Prompt.\n\n**Before running:**\n1. Backend: `python run.py`\n2. `OPENAI_API_KEY` + Lakebase creds in `backend/.env`\n3. Use environment **OrpheusAI Local** (or collection vars)\n\n**Run order:** top → bottom, or Collection Runner.\nAnalyze / Generate / Video-gen can each take 1–3 minutes.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -24,11 +24,11 @@
     },
     {
       "key": "script_txt_path",
-      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.txt"
+      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/backend/scripts/stories/the_sunborn.txt"
     },
     {
       "key": "script_docx_path",
-      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.docx"
+      "value": "/Users/soumikbaksi/Desktop/OrpheusAI/backend/scripts/stories/the_sunborn.docx"
     }
   ],
   "auth": {
@@ -200,7 +200,7 @@
                 {
                   "key": "file",
                   "type": "file",
-                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.txt",
+                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/backend/scripts/stories/the_sunborn.txt",
                   "description": "Or pick any .txt / .docx / .pdf in Postman UI"
                 }
               ]
@@ -231,7 +231,7 @@
                 {
                   "key": "file",
                   "type": "file",
-                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_sunborn.docx",
+                  "src": "/Users/soumikbaksi/Desktop/OrpheusAI/backend/scripts/stories/the_sunborn.docx",
                   "description": "The Sunborn.docx"
                 }
               ]

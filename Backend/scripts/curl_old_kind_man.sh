@@ -5,7 +5,7 @@ set -euo pipefail
 
 BASE="${BASE:-http://localhost:8000}"
 USER_ID="${USER_ID:-11111111-1111-1111-1111-111111111111}"
-STORY_FILE="/Users/soumikbaksi/Desktop/OrpheusAI/Backend/scripts/stories/the_old_kind_man_in_the_forest.txt"
+STORY_FILE="/Users/soumikbaksi/Desktop/OrpheusAI/backend/scripts/stories/the_old_kind_man_in_the_forest.txt"
 HDR=(-H "Content-Type: application/json" -H "X-User-Id: $USER_ID")
 
 echo "========== 0) Health =========="

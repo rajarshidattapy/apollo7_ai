@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # OrpheusAI Backend — full curl smoke / e2e set
-# Prerequisites: backend running on :8000, OPENAI_API_KEY set in Backend/.env
+# Prerequisites: backend running on :8000, OPENAI_API_KEY set in backend/.env
 # Usage:
-#   chmod +x Backend/scripts/curl_e2e.sh
-#   ./Backend/scripts/curl_e2e.sh
+#   chmod +x backend/scripts/curl_e2e.sh
+#   ./backend/scripts/curl_e2e.sh
 #
 # Or copy-paste section by section from below.
 

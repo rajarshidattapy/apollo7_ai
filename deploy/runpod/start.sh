@@ -4,15 +4,15 @@ set -euo pipefail
 root_dir=/workspace/OrpheusAI
 log_dir="$root_dir/logs"
 frontend_origin=https://ku3ukgb58hruyr-8000.proxy.runpod.net
-keyless_file="$root_dir/Frontend/.clerk/.tmp/keyless.json"
-backend_env_file="$root_dir/Backend/.env"
+keyless_file="$root_dir/frontend/.clerk/.tmp/keyless.json"
+backend_env_file="$root_dir/backend/.env"
 
 openai_api_key=$(
     "$root_dir/.venv-backend/bin/python" -c \
         "from dotenv import dotenv_values; print(dotenv_values('$backend_env_file').get('OPENAI_API_KEY', ''))"
 )
 if [[ -z "$openai_api_key" ]]; then
-    echo "OPENAI_API_KEY is missing from Backend/.env" >&2
+    echo "OPENAI_API_KEY is missing from backend/.env" >&2
     exit 1
 fi
 
@@ -28,7 +28,7 @@ else
     clerk_secret_key=${CLERK_SECRET_KEY:?}
 fi
 
-mkdir -p "$log_dir" "$root_dir/Backend/storage"
+mkdir -p "$log_dir" "$root_dir/backend/storage"
 
 pg_ctlcluster 16 main start >/dev/null 2>&1 || true
 redis-cli ping >/dev/null 2>&1 || redis-server --daemonize yes
@@ -82,14 +82,14 @@ start-stop-daemon --start --background --make-pidfile \
 
 start-stop-daemon --start --background --make-pidfile \
     --pidfile "$log_dir/genai.pid" \
-    --chdir "$root_dir/GenAI_Microservice" \
+    --chdir "$root_dir/microservices" \
     --startas /usr/bin/env \
     --output "$log_dir/genai.log" -- \
     OPENAI_API_KEY="$openai_api_key" \
     "$root_dir/.venv-genai/bin/uvicorn" \
     app.main:app --host 0.0.0.0 --port 8101
 
-if [[ ! -f "$root_dir/Frontend/.next/BUILD_ID" ]]; then
+if [[ ! -f "$root_dir/frontend/.next/BUILD_ID" ]]; then
     (
         cd "$root_dir/Frontend"
         NEXT_PUBLIC_API_URL=/backend \

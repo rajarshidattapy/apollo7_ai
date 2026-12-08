@@ -136,7 +136,7 @@ reference-image generation.
 
 ## API and CLI
 
-Run the microservice from `GenAI_Microservice`:
+Run the microservice from `microservices`:
 
 ```bash
 python -m pip install -r requirements.txt

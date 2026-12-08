@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "orpheus-old-kind-man-forest",
     "name": "OrpheusAI — The Old Kind Man in the Forest",
-    "description": "Full Script → Analysis → Screenplay → Scenes flow for **The Old Kind Man in the Forest**.\n\n**Before running:**\n1. Backend running: `python run.py`\n2. `OPENAI_API_KEY` set in `Backend/.env`\n3. Select environment **OrpheusAI Local** (or use collection vars)\n\n**Run order:** folders top → bottom, or **Collection Runner** on the whole collection.\n\nAnalyze/Generate can take 1–3 minutes each.",
+    "description": "Full Script → Analysis → Screenplay → Scenes flow for **The Old Kind Man in the Forest**.\n\n**Before running:**\n1. Backend running: `python run.py`\n2. `OPENAI_API_KEY` set in `backend/.env`\n3. Select environment **OrpheusAI Local** (or use collection vars)\n\n**Run order:** folders top → bottom, or **Collection Runner** on the whole collection.\n\nAnalyze/Generate can take 1–3 minutes each.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [

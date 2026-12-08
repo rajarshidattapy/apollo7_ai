@@ -129,7 +129,7 @@ Communication is asynchronous throughout: create → poll/webhook → reconcile.
 
 ```text
 OrpheusAI/
-├── Frontend/                     Next.js 15 · React 19 · Tailwind · Clerk · React Flow
+├── frontend/                     Next.js 15 · React 19 · Tailwind · Clerk · React Flow
 │   ├── src/app/(marketing)/      Arena landing
 │   ├── src/app/(studio)/         dashboard · projects · production · characters
 │   │                             library · exports · settings
@@ -137,7 +137,7 @@ OrpheusAI/
 │   ├── src/lib/api.ts            typed backend client (attaches Clerk token)
 │   └── docs/                     prd.md · DESIGN.md · graphic-style-guide.md
 │
-├── Backend/                      FastAPI orchestrator (:8000)
+├── backend/                      FastAPI orchestrator (:8000)
 │   ├── app/api/v1/               HTTP routes
 │   ├── app/agents/               story · script · scene · director · cinematic director
 │   ├── app/orchestration/        state machine, transitions, revision router
@@ -149,7 +149,7 @@ OrpheusAI/
 │   ├── postman/                  collections + local environment
 │   └── scripts/                  curl smoke tests + sample stories
 │
-├── GenAI_Microservice/
+├── microservices/
 │   ├── character/                Databricks App — normalize + 8-angle identity grid
 │   ├── video/                    Databricks App — plan, keyframes, generate, critic, assemble
 │   ├── audio/                    ElevenLabs dialogue + music + SRT + cue sheet
@@ -234,7 +234,7 @@ Runs the local, deterministic path — no provider spend.
 ### 1. Backend
 
 ```bash
-cd Backend
+cd backend
 python -m venv .venv
 source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
@@ -248,14 +248,14 @@ python run.py                      # → http://localhost:8000/docs
 ### 2. Durable worker (second terminal)
 
 ```bash
-cd Backend
+cd backend
 arq app.workers.story_tasks.WorkerSettings
 ```
 
 ### 3. Frontend
 
 ```bash
-cd Frontend
+cd frontend
 npm install
 cp .env.example .env.local         # NEXT_PUBLIC_API_URL + Clerk publishable key
 npm run dev                        # → http://localhost:3000
@@ -277,17 +277,17 @@ Every response carries an `X-Request-Id`.
 
 ```bash
 # Character service :8003
-cd GenAI_Microservice/character
+cd microservices/character
 python -m venv .venv && .venv/bin/pip install -e ".[test]"
 .venv/bin/uvicorn orpheus_character.api:app --env-file .env --reload --port 8003
 
 # Video service :8004 (contract mode — fake providers, no spend)
-cd GenAI_Microservice/video
+cd microservices/video
 APP_ENV=local VIDEO_VOLUME_PATH=.local-video-volume \
   .venv/bin/uvicorn orpheus_video.api:app --reload --port 8004
 
 # Audio service (ElevenLabs)
-cd GenAI_Microservice/audio
+cd microservices/audio
 uv pip install -e . && set -a && source .env && set +a && orpheus-audio
 ```
 
@@ -295,7 +295,7 @@ uv pip install -e . && set -a && source .env && set +a && orpheus-audio
 
 ## Configuration
 
-### Backend (`Backend/.env`)
+### Backend (`backend/.env`)
 
 **Required**
 
@@ -399,20 +399,20 @@ Approval must repeat the exact scene version plus every current boundary asset v
 
 ```bash
 # Backend — unit + integration (fakes; no provider spend)
-cd Backend && pytest
+cd backend && pytest
 
 # Video service
-cd GenAI_Microservice/video && .venv/bin/python -m pytest
+cd microservices/video && .venv/bin/python -m pytest
 
 # Character service
-cd GenAI_Microservice/character && python -m pytest
+cd microservices/character && python -m pytest
 
 # End-to-end curl smoke
 export CLERK_SESSION_TOKEN='eyJ...'
-cd Backend && ./scripts/curl_e2e.sh
+cd backend && ./scripts/curl_e2e.sh
 ```
 
-Or import `Backend/postman/OrpheusAI_Screenplay.postman_collection.json` with `OrpheusAI_Local.postman_environment.json`.
+Or import `backend/postman/OrpheusAI_Screenplay.postman_collection.json` with `OrpheusAI_Local.postman_environment.json`.
 
 **Covered:** one-request autopilot delivery, every creative approval, two-stage character references, checksum-bound world references, per-scene audio, exact-version keyframe regeneration, forced provider failure + scene retry, authenticated asset downloads, and final MP4 probes for H.264, AAC, 1920×1080, 24 fps, and exact duration. The production room is browser-tested at desktop, tablet, and mobile widths.
 
@@ -440,7 +440,7 @@ It stops at generated approval images by default; `VIDEO_INTEGRATION_APPROVE_FIR
 **Character / Video / Audio services** — Databricks Asset Bundles (Apps + serverless Lakeflow Jobs + Unity Catalog Volumes + Delta):
 
 ```bash
-cd GenAI_Microservice/video
+cd microservices/video
 databricks bundle validate --strict -t dev \
   --var worker_service_principal_name=<worker-app-id> \
   --var trusted_backend_service_principal_name=<backend-app-id> \
@@ -472,15 +472,15 @@ Lakeflow workers receive an App-audience token and a narrow proxy token — neve
 | Doc | Contents |
 |---|---|
 | [`docs/CINEMATIC_SHORTS.md`](docs/CINEMATIC_SHORTS.md) | The full story-to-master spec, gates, provider compiler, required credentials, verification status |
-| [`Backend/README.md`](Backend/README.md) | Backend setup, Clerk auth, full route table, integration guides |
-| [`Backend/OrpheusAI Backend Spec.md`](Backend/OrpheusAI%20Backend%20Spec.md) | Deep architecture |
-| [`Frontend/docs/prd.md`](Frontend/docs/prd.md) | Product requirements |
-| [`Frontend/docs/graphic-style-guide.md`](Frontend/docs/graphic-style-guide.md) | Colosseum Arena × Retro-Futurist Yellow visual system |
-| [`GenAI_Microservice/video/README.md`](GenAI_Microservice/video/README.md) | Video service contract, approval snapshots, model policy |
-| [`GenAI_Microservice/character/README.md`](GenAI_Microservice/character/README.md) | Character normalization + angle grid |
-| [`GenAI_Microservice/audio/README.md`](GenAI_Microservice/audio/README.md) | ElevenLabs dialogue/music service |
-| [`GenAI_Microservice/tribe/README.md`](GenAI_Microservice/tribe/README.md) | TRIBE neural critic, calibration caveats |
-| [`GenAI_Microservice/SCENE_VIDEO_PIPELINE.md`](GenAI_Microservice/SCENE_VIDEO_PIPELINE.md) | Why scenes need visual state, not just narrative meaning |
+| [`backend/README.md`](backend/README.md) | Backend setup, Clerk auth, full route table, integration guides |
+| [`backend/OrpheusAI Backend Spec.md`](backend/OrpheusAI%20Backend%20Spec.md) | Deep architecture |
+| [`frontend/docs/prd.md`](frontend/docs/prd.md) | Product requirements |
+| [`frontend/docs/graphic-style-guide.md`](frontend/docs/graphic-style-guide.md) | Colosseum Arena × Retro-Futurist Yellow visual system |
+| [`microservices/video/README.md`](microservices/video/README.md) | Video service contract, approval snapshots, model policy |
+| [`microservices/character/README.md`](microservices/character/README.md) | Character normalization + angle grid |
+| [`microservices/audio/README.md`](microservices/audio/README.md) | ElevenLabs dialogue/music service |
+| [`microservices/tribe/README.md`](microservices/tribe/README.md) | TRIBE neural critic, calibration caveats |
+| [`microservices/SCENE_VIDEO_PIPELINE.md`](microservices/SCENE_VIDEO_PIPELINE.md) | Why scenes need visual state, not just narrative meaning |
 
 ---
 

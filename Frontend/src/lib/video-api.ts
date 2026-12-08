@@ -1,6 +1,6 @@
 /**
  * Video job client — talks to Backend BFF (/v1/video-jobs*), not Databricks directly.
- * Types adapted from GenAI_Microservice/video/frontend/video-api.ts
+ * Types adapted from microservices/video/frontend/video-api.ts
  */
 
 import type { GetToken } from "@/lib/api";

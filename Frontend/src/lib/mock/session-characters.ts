@@ -193,7 +193,7 @@ export function portraitFrom(character: MockCharacter): string | null {
   );
 }
 
-/** Public static cast assets (copied under Frontend/public/cast-assets/{jobId}/). */
+/** Public static cast assets (copied under frontend/public/cast-assets/{jobId}/). */
 export function publicCastAssetUrls(jobId: string): CharacterJobAssets {
   const base = `/cast-assets/${jobId}`;
   return {

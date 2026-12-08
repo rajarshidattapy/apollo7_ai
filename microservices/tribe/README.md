@@ -225,7 +225,7 @@ exposed TCP**:
 ```bash
 rsync -aFz --delete \
   -e "ssh -i ~/.ssh/id_ed25519 -p RUNPOD_SSH_PORT" \
-  /Users/jovian/Developer/OrpheusAI/GenAI_Microservice/tribe/ \
+  /Users/jovian/Developer/OrpheusAI/microservices/tribe/ \
   root@RUNPOD_PUBLIC_IP:/workspace/tribe/
 ```
 

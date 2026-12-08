@@ -65,7 +65,7 @@ export interface MockProduction {
   };
   exports: MockExport[];
   tick: number;
-  /** Attached Backend/Databricks video job */
+  /** Attached backend/Databricks video job */
   videoJobId?: string | null;
   /** Backend project UUID used for cast + video */
   backendProjectId?: string | null;

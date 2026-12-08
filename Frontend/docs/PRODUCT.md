@@ -22,7 +22,7 @@ A cinematic operating system where an AI Director orchestrates a team of autonom
 
 - Frontend production environment: Dashboard, Projects, Production workspace, Characters, Assets, Exports, Settings
 - Users observe agent collaboration, Director reasoning/confidence, scene quality, and selective regeneration
-- Primary docs: `Frontend/docs/prd.md`, `Frontend/docs/graphic-style-guide.md`
+- Primary docs: `frontend/docs/prd.md`, `frontend/docs/graphic-style-guide.md`
 
 ## Capabilities
 

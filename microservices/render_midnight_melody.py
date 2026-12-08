@@ -1,6 +1,6 @@
 """Render the usable two-scene excerpt of The Midnight Melody with Veo 3.1.
 
-Run from GenAI_Microservice:
+Run from microservices:
     GEMINI_API_KEY=... python render_midnight_melody.py
 """
 

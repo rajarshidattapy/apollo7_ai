@@ -108,7 +108,7 @@ The backend expects PostgreSQL and Redis. A local Docker-compatible runtime is
 the shortest path:
 
 ```bash
-cd Backend
+cd backend
 docker compose -p orpheus-cinematic up -d postgres redis
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/orpheus \
 DATABASE_SSL=false \
@@ -123,7 +123,7 @@ OBJECT_STORAGE_LOCAL_PATH=./storage \
 Run the durable worker in another backend terminal:
 
 ```bash
-cd Backend
+cd backend
 DATABASE_URL=postgresql+asyncpg://postgres:postgres@127.0.0.1:5432/orpheus \
 DATABASE_SSL=false \
 REDIS_URL=redis://127.0.0.1:6379/1 \
@@ -133,7 +133,7 @@ REDIS_URL=redis://127.0.0.1:6379/1 \
 Then run the frontend:
 
 ```bash
-cd Frontend
+cd frontend
 NEXT_PUBLIC_API_URL=http://127.0.0.1:8100 npm run dev
 ```
 
